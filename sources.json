@@ -1,0 +1,423 @@
+{
+  "schema_version": 7,
+  "catalog_name": "OptiDeck Modular Catalog (Nightly v10.0 + Local Custom)",
+  "components": [
+    {
+      "id": "optiscaler",
+      "name": "OptiScaler",
+      "category": "upscaler_core",
+      "description": "Middleware principal de escalado (DLSS / XeSS / FSR 2 / FSR 3.1 / FSR 4) y arquitectura OptiScaler/.",
+      "enabled": true,
+      "source_type": "github",
+      "github": {
+        "repo": "optiscaler/OptiScaler-nightly",
+        "known_forks": [
+          "optiscaler/OptiScaler-nightly",
+          "optiscaler/OptiScaler",
+          "cdozdil/OptiScaler"
+        ],
+        "channels": [
+          {
+            "id": "official-nightly",
+            "label": "Official Nightly",
+            "repo": "optiscaler/OptiScaler-nightly",
+            "include_prereleases": true,
+            "tag_pin": null
+          },
+          {
+            "id": "official-stable",
+            "label": "Official Stable",
+            "repo": "optiscaler/OptiScaler",
+            "include_prereleases": false,
+            "tag_pin": null
+          },
+          {
+            "id": "cdozdil-fork",
+            "label": "cdozdil Fork",
+            "repo": "cdozdil/OptiScaler",
+            "include_prereleases": true,
+            "tag_pin": null
+          }
+        ],
+        "tag_pin": null,
+        "include_prereleases": true,
+        "asset_filter": {
+          "preferred_extensions": [".7z", ".zip"],
+          "name_contains": ["OptiScaler"],
+          "exclude_contains": ["pdb", "symbols", "source"]
+        }
+      },
+      "expected_files": [
+        "OptiScaler.dll",
+        "OptiScaler.ini"
+      ]
+    },
+    {
+      "id": "dlssg-to-fsr3",
+      "name": "Nukem's dlssg-to-fsr3 (DLSS-G / FSR3)",
+      "category": "frame_generation",
+      "description": "Traducción de DLSS-G a FSR 3 Frame Gen (Nukem9/dlssg-to-fsr3; si GitHub no adjunta binario, importable en local).",
+      "enabled": true,
+      "source_type": "github",
+      "github": {
+        "repo": "Nukem9/dlssg-to-fsr3",
+        "known_forks": [
+          "Nukem9/dlssg-to-fsr3"
+        ],
+        "tag_pin": null,
+        "include_prereleases": true,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["dlssg-to-fsr3"],
+          "exclude_contains": ["sdk", "pdb", "symbols"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["dlssg-to-fsr3", "Nukem"],
+        "file_hints": ["dlssg_to_fsr3_amd_is_better.dll"]
+      },
+      "expected_files": [
+        "dlssg_to_fsr3_amd_is_better.dll",
+        "nvngx.dll"
+      ]
+    },
+    {
+      "id": "xess-sdk",
+      "name": "Intel XeSS & XeSS-FG (SDK oficial)",
+      "category": "xess_library",
+      "description": "Librerías oficiales Intel XeSS (libxess.dll) y XeSS Frame Generation / XeLL (libxess_fg.dll, libxell.dll).",
+      "enabled": true,
+      "source_type": "github",
+      "github": {
+        "repo": "intel/xess",
+        "known_forks": [
+          "intel/xess"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["XeSS"],
+          "exclude_contains": ["unity", "unreal", "doc"]
+        }
+      },
+      "expected_files": [
+        "libxess.dll",
+        "libxess_dx11.dll",
+        "libxess_fg.dll",
+        "libxell.dll"
+      ]
+    },
+    {
+      "id": "optipatcher-mods",
+      "name": "OptiPatcher (ASI Plugin)",
+      "category": "dlss_and_mods",
+      "description": "Plugin ASI para desbloquear entradas DLSS / Frame Gen nativas sin spoofing de GPU.",
+      "enabled": true,
+      "source_type": "github",
+      "github": {
+        "repo": "optiscaler/OptiPatcher",
+        "known_forks": [
+          "optiscaler/OptiPatcher",
+          "FakeMichau/inure"
+        ],
+        "tag_pin": null,
+        "include_prereleases": true,
+        "asset_filter": {
+          "preferred_extensions": [".asi", ".7z", ".zip", ".dll"],
+          "name_contains": [],
+          "exclude_contains": ["pdb", "symbols", "source"]
+        }
+      },
+      "expected_files": [
+        "OptiPatcher.asi"
+      ]
+    },
+    {
+      "id": "mfg-unlocker",
+      "name": "MFG Unlocker (ASI Plugin)",
+      "category": "dlss_and_mods",
+      "description": "Plugin ASI (dashdogy/MFG-Unlocker) para desbloquear Multi Frame Generation; renombra automáticamente MFGUnlocker.dll a OptiScaler/plugins/MFGUnlocker.asi.",
+      "enabled": true,
+      "source_type": "github",
+      "github": {
+        "repo": "dashdogy/MFG-Unlocker",
+        "known_forks": [
+          "dashdogy/MFG-Unlocker"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["MFGUnlocker"],
+          "exclude_contains": ["pdb", "symbols", "source", "sha256"]
+        }
+      },
+      "expected_files": [
+        "MFGUnlocker.dll",
+        "MFGUnlocker.asi"
+      ]
+    },
+    {
+      "id": "dlss-runtime-dlls",
+      "name": "NVIDIA DLSS / DLSS-G Runtime (Windows)",
+      "category": "dlss_and_mods",
+      "description": "Binarios oficiales Windows nvngx_dlss.dll / nvngx_dlssg.dll / nvngx_dlssd.dll instalados en OptiScaler/streamline/.",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler/streamline",
+      "github": {
+        "repo": "NVIDIA/DLSS",
+        "known_forks": [
+          "NVIDIA/DLSS"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z", ".dll"],
+          "name_contains": ["windows"],
+          "exclude_contains": ["linux", "doc", "pdf"]
+        }
+      },
+      "expected_files": [
+        "nvngx_dlss.dll",
+        "nvngx_dlssg.dll",
+        "nvngx_dlssd.dll"
+      ]
+    },
+    {
+      "id": "nvidia-streamline",
+      "name": "NVIDIA Streamline SDK (streamline/)",
+      "category": "frame_generation",
+      "description": "Librerías sl.*.dll y NvLowLatencyVk.dll requeridas en OptiScaler/streamline/ para DLSSG Output (NVIDIA-RTX/Streamline o importación local).",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler/streamline",
+      "github": {
+        "repo": "NVIDIA-RTX/Streamline",
+        "known_forks": [
+          "NVIDIA-RTX/Streamline"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip"],
+          "name_contains": ["streamline-sdk-"],
+          "exclude_contains": ["aarch64", "arm64ec", "source"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["streamline"],
+        "file_hints": ["sl.interposer.dll"]
+      },
+      "expected_files": []
+    },
+    {
+      "id": "anr-fg",
+      "name": "Apex Neural Rendering FG (ANR)",
+      "category": "frame_generation",
+      "description": "Addon de Frame Generation neuronal de Apex Compute (apex-compute/ANR) para OptiScaler/custom/.",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler/custom/Apex Neural Rendering FG",
+      "github": {
+        "repo": "apex-compute/ANR",
+        "known_forks": [
+          "apex-compute/ANR"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["addon"],
+          "exclude_contains": ["source", "kit", "linux", "record", "sha256"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["Apex Neural Rendering FG", "ANR"],
+        "file_hints": []
+      },
+      "expected_files": []
+    },
+    {
+      "id": "dittosr",
+      "name": "DittoSR",
+      "category": "dlss_and_mods",
+      "description": "Upscaler temporal ligero derivado de GSR 2 (Vancete/DittoSR) compatible con OptiScaler/custom/.",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler/custom/DittoSR",
+      "github": {
+        "repo": "Vancete/DittoSR",
+        "known_forks": [
+          "Vancete/DittoSR"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["DittoSR"],
+          "exclude_contains": ["source", "pdb"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["DittoSR"],
+        "file_hints": []
+      },
+      "expected_files": []
+    },
+    {
+      "id": "noexcuse-fg",
+      "name": "NoExcuse-FG (OptiScaler Plugin)",
+      "category": "frame_generation",
+      "description": "Plugin oficial OptiScaler de Multi Frame Generation (2x-6x) para GPUs AMD/handhelds (versodv/NoExcuse-FG).",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler/custom/NoExcuse-FG",
+      "github": {
+        "repo": "versodv/NoExcuse-FG",
+        "known_forks": [
+          "versodv/NoExcuse-FG"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["optiscaler-plugin"],
+          "exclude_contains": ["sha256", "source"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["NoExcuse-FG"],
+        "file_hints": []
+      },
+      "expected_files": []
+    },
+    {
+      "id": "helixsr-hlx",
+      "name": "HelixSR Suite (HelixSR-FG, DLSS 3.7 HLX, FSR 4.1.x HLX/VK)",
+      "category": "dlss_and_mods",
+      "description": "Suite oficial lonewolf0622/HelixSR con modelos HLX (DLSS 3.7 HLX, FSR 4.1.x HLX / VK y HelixSR-FG).",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler/custom/HelixSR",
+      "github": {
+        "repo": "lonewolf0622/HelixSR",
+        "known_forks": [
+          "lonewolf0622/HelixSR",
+          "lonewolf0622/HelixSR-Scaler"
+        ],
+        "tag_pin": null,
+        "include_prereleases": false,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["HelixSR-"],
+          "exclude_contains": ["desktop", "appimage", "deb", "setup", "linux", "sha256"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["HelixSR-FG", "DLSS 3.7 HLX", "FSR 4.1.1 HLX", "FSR 4.1.1VK HLX"],
+        "file_hints": []
+      },
+      "expected_files": []
+    },
+    {
+      "id": "deltafg31",
+      "name": "DeltaFG31 (Local)",
+      "category": "frame_generation",
+      "description": "Mod comunitario sin release pública estable en GitHub. Impórtalo desde tu carpeta OptiScaler/custom/DeltaFG31.",
+      "enabled": true,
+      "source_type": "local_import",
+      "install_subdir": "OptiScaler/custom/DeltaFG31",
+      "local_import": {
+        "folder_hints": ["DeltaFG31"],
+        "file_hints": ["DeltaFG31.dll", "deltafg31.dll"]
+      },
+      "expected_files": []
+    },
+    {
+      "id": "dlssg_to_xefg",
+      "name": "XeSS Multi Frame Gen (dlssg-to-xefg)",
+      "category": "frame_generation",
+      "description": "Puente oficial de FakeMichau para XeSS Multi Frame Gen (requiere libxess_fg.dll de intel/xess en OptiScaler/).",
+      "enabled": true,
+      "source_type": "github",
+      "install_subdir": "OptiScaler",
+      "github": {
+        "repo": "FakeMichau/dlssg-to-xefg",
+        "known_forks": [
+          "FakeMichau/dlssg-to-xefg"
+        ],
+        "tag_pin": null,
+        "include_prereleases": true,
+        "asset_filter": {
+          "preferred_extensions": [".zip", ".7z"],
+          "name_contains": ["dlssg-to-xefg-"],
+          "exclude_contains": ["pdb", "symbols", "source"]
+        }
+      },
+      "local_import": {
+        "folder_hints": ["XeFG", "dlssg-to-xefg"],
+        "file_hints": []
+      },
+      "expected_files": []
+    },
+    {
+      "id": "dlss-enabler-headless",
+      "name": "DLSS Enabler Headless (Local)",
+      "category": "dlss_and_mods",
+      "description": "Módulo dlss-enabler-headless.dll (artur-graniszewski/DLSS-Enabler solo distribuye setup .exe en GitHub). Importable en local.",
+      "enabled": true,
+      "source_type": "local_import",
+      "local_import": {
+        "folder_hints": ["DLSS Enabler", "dlss-enabler"],
+        "file_hints": ["dlss-enabler-headless.dll"]
+      },
+      "expected_files": [
+        "dlss-enabler-headless.dll"
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "id": "minimal",
+      "name": "Mínimo",
+      "description": "Solo OptiScaler + OptiScaler.ini.",
+      "component_ids": [
+        "optiscaler"
+      ]
+    },
+    {
+      "id": "standard",
+      "name": "Estándar",
+      "description": "OptiScaler + DLSS-G / FSR3 + XeSS Multi Frame Gen + Intel XeSS.",
+      "component_ids": [
+        "optiscaler",
+        "dlssg-to-fsr3",
+        "dlssg_to_xefg",
+        "xess-sdk"
+      ]
+    },
+    {
+      "id": "full-stack",
+      "name": "Full Stack",
+      "description": "Todo lo disponible: OptiScaler + Frame Gen (FSR3 / XeFG) + XeSS + DLSS/OptiPatcher + mods OptiScaler/custom/.",
+      "component_ids": [
+        "optiscaler",
+        "dlssg-to-fsr3",
+        "dlssg_to_xefg",
+        "xess-sdk",
+        "optipatcher-mods",
+        "mfg-unlocker",
+        "dlss-runtime-dlls",
+        "nvidia-streamline",
+        "anr-fg",
+        "dittosr",
+        "noexcuse-fg",
+        "helixsr-hlx",
+        "deltafg31",
+        "dlss-enabler-headless"
+      ]
+    }
+  ]
+}

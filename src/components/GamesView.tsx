@@ -1,0 +1,952 @@
+import { useMemo, useState } from "react";
+import { getPresetName, STRINGS, type Lang } from "../i18n";
+import {
+  FolderIcon,
+  GamepadIcon,
+  PlayIcon,
+  SearchIcon,
+  SlidersIcon,
+} from "./Icons";
+import type {
+  CacheStatus,
+  CatalogViewPayload,
+  ComponentCategory,
+  ComponentSource,
+  GameStatus,
+  LaunchOptionsPayload,
+  QuickIniConfig,
+  RecentGame,
+  UpdateAllGamesSummary,
+} from "../types/catalog";
+
+interface GamesViewProps {
+  lang: Lang;
+  game: GameStatus | null;
+  recentGames: RecentGame[];
+  cacheStatus: CacheStatus | null;
+  catalogView: CatalogViewPayload | null;
+  cacheMap: Map<string, CatalogViewPayload["cache"]["components"][number]>;
+  presetId: string;
+  selectedInstallIds: string[];
+  proxy: string;
+  launchOpts: LaunchOptionsPayload | null;
+  copied: boolean;
+  dragOver: boolean;
+  busy: string | null;
+  hasCustomOptiDll: boolean;
+  iniConfig: QuickIniConfig | null;
+  iniSaved: boolean;
+  updateAllSummary: UpdateAllGamesSummary | null;
+  onUpdateAllGames: () => void;
+  onDismissUpdateAllSummary: () => void;
+  onPickGame: () => void;
+  onBackToGames: () => void;
+  onLoadRecent: (path: string) => void;
+  onRemoveRecent: (path: string) => void;
+  onChangeCover: (path: string) => void;
+  onLaunchGame: (exePath: string) => void;
+  onChangeProxy: (proxy: string) => void;
+  onApplyPreset: (presetId: string) => void;
+  onToggleInstallId: (id: string) => void;
+  onInstall: () => void;
+  onUninstall: () => void;
+  onCopyLaunch: () => void;
+  onGoToDownloads: () => void;
+  onSaveIni: (cfg: QuickIniConfig) => void;
+}
+
+const CAT_BADGE: Record<ComponentCategory, string> = {
+  upscaler_core: "Core",
+  frame_generation: "Frame Gen",
+  xess_library: "Upscaler",
+  dlss_and_mods: "Plugin / Mod",
+};
+
+const MENU_KEYS = [
+  { label: "Insert (0x2D)", value: "0x2D" },
+  { label: "Home (0x24)", value: "0x24" },
+  { label: "End (0x23)", value: "0x23" },
+  { label: "F1 (0x70)", value: "0x70" },
+  { label: "F2 (0x71)", value: "0x71" },
+  { label: "F11 (0x7A)", value: "0x7A" },
+  { label: "F12 (0x7B)", value: "0x7B" },
+];
+
+function formatMb(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  return mb < 0.1 ? `${Math.round(bytes / 1024)} KB` : `${mb.toFixed(1)} MB`;
+}
+
+function cleanDisplayTitle(exeName: string): string {
+  return exeName.replace(/\.exe$/i, "");
+}
+
+export function GamesView({
+  lang,
+  game,
+  recentGames,
+  cacheStatus,
+  catalogView,
+  cacheMap,
+  presetId,
+  selectedInstallIds,
+  proxy,
+  launchOpts,
+  copied,
+  dragOver,
+  busy,
+  hasCustomOptiDll,
+  iniConfig,
+  iniSaved,
+  updateAllSummary,
+  onUpdateAllGames,
+  onDismissUpdateAllSummary,
+  onPickGame,
+  onBackToGames,
+  onLoadRecent,
+  onRemoveRecent,
+  onChangeCover,
+  onLaunchGame,
+  onChangeProxy,
+  onApplyPreset,
+  onToggleInstallId,
+  onInstall,
+  onUninstall,
+  onCopyLaunch,
+  onGoToDownloads,
+  onSaveIni,
+}: GamesViewProps) {
+  const t = STRINGS[lang];
+  const [search, setSearch] = useState("");
+  const [iniDraft, setIniDraft] = useState<QuickIniConfig | null>(null);
+  const [iniOpen, setIniOpen] = useState(false);
+
+  const effectiveIni = iniDraft ?? iniConfig;
+
+  const presets = catalogView?.catalog.presets ?? [];
+  const allComponents = catalogView?.catalog.components ?? [];
+  const installed = game?.installed ?? null;
+  const effectiveProxy = installed?.proxy_dll ?? proxy;
+  const wineOverrideCommand =
+    launchOpts?.command ??
+    `WINEDLLOVERRIDES="${effectiveProxy.replace(/\.dll$/i, "") || "dxgi"}=n,b" %command%`;
+  const detectedAntiCheat = game?.report.detected_anticheat ?? [];
+  const conflicts = game?.report.proxy_recommendation.conflicting_proxies ?? [];
+  const pendingUpdatesCount = cacheStatus?.pending.length ?? 0;
+
+  const filteredGames = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return recentGames;
+    return recentGames.filter(
+      (g) =>
+        g.exe_name.toLowerCase().includes(q) || g.path.toLowerCase().includes(q)
+    );
+  }, [recentGames, search]);
+
+  const cachedComponents: ComponentSource[] = allComponents.filter((c) =>
+    Boolean(cacheMap.get(c.id)?.is_file_present)
+  );
+  const missingSelectedCount = selectedInstallIds.filter(
+    (id) => !cacheMap.get(id)?.is_file_present
+  ).length;
+  const readySelectedIds = selectedInstallIds.filter((id) =>
+    Boolean(cacheMap.get(id)?.is_file_present)
+  );
+  const copyBytes = readySelectedIds.reduce((sum, id) => {
+    const entry = cacheMap.get(id);
+    return sum + (entry?.size_bytes ?? 0);
+  }, 0);
+
+  const updatesBanner =
+    cacheStatus?.state === "update_available" && pendingUpdatesCount > 0 ? (
+      <div className="flex items-center justify-between gap-4 rounded-2xl border border-amber-500/35 bg-gradient-to-r from-amber-500/15 via-cyan-500/10 to-transparent px-5 py-3">
+        <div className="flex items-center gap-3 text-sm">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400 animate-pulse" />
+          <span className="font-semibold text-amber-200">
+            {t.updatesBannerTitle(pendingUpdatesCount)}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onGoToDownloads}
+          className="shrink-0 rounded-xl bg-amber-400/20 border border-amber-400/45 px-4 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400/30 transition"
+        >
+          {t.updatesBannerAction}
+        </button>
+      </div>
+    ) : null;
+
+  // =========================================================================
+  // VISTA BIBLIOTECA ESTILO HEROIC GAMES LAUNCHER
+  // =========================================================================
+  if (!game) {
+    return (
+      <div className="flex h-full flex-col overflow-y-auto px-8 py-7 space-y-6">
+        {updatesBanner}
+
+        {/* Encabezado */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight text-white">
+              {t.gamesTitle}
+            </h2>
+            <p className="text-sm text-zinc-400 mt-1">{t.gamesSubtitle}</p>
+          </div>
+        </div>
+
+        {/* Barra de búsqueda + contador + botón + AGREGAR JUEGO */}
+        <div className="flex flex-wrap items-center gap-3.5">
+          <div className="relative flex-1 min-w-[240px]">
+            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t.searchGamesPlaceholder}
+              className="h-11 w-full rounded-xl border border-zinc-800 bg-[#141418] pl-11 pr-4 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-cyan-500/60 transition"
+            />
+          </div>
+
+          <span className="rounded-xl border border-zinc-800 bg-[#141418] px-4 py-2.5 text-xs font-semibold text-zinc-300">
+            {t.gamesCount(recentGames.length)}
+          </span>
+
+          {recentGames.length > 0 && (
+            <button
+              type="button"
+              title={t.updateAllGamesTip}
+              onClick={onUpdateAllGames}
+              disabled={busy !== null}
+              className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-sm font-semibold text-cyan-300 hover:border-cyan-400/70 hover:bg-cyan-500/20 transition disabled:opacity-50"
+            >
+              {busy === "update_all" ? t.updatingAllGames : t.updateAllGamesBtn}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onPickGame}
+            disabled={busy !== null}
+            className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-md shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
+          >
+            {busy === "scan" ? t.dropScanning : t.addGameBtn}
+          </button>
+        </div>
+
+        {/* Resumen de actualización masiva */}
+        {updateAllSummary && (
+          <div
+            className={`rounded-2xl border px-5 py-3.5 space-y-2 ${
+              updateAllSummary.failed > 0
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-100"
+                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-100"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-sm font-semibold">
+                {t.updateAllSummary(
+                  updateAllSummary.updated,
+                  updateAllSummary.skipped,
+                  updateAllSummary.failed
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onDismissUpdateAllSummary}
+                className="rounded-lg px-2 py-0.5 text-sm text-zinc-300 hover:bg-zinc-800/70 hover:text-white transition"
+              >
+                ×
+              </button>
+            </div>
+            {updateAllSummary.results.some((r) => r.status === "failed") && (
+              <ul className="space-y-1 text-xs text-amber-200/90 font-mono">
+                {updateAllSummary.results
+                  .filter((r) => r.status === "failed")
+                  .map((r) => (
+                    <li key={r.game_root}>
+                      • {r.game_name}: {r.detail}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Grid de pósteres verticales aspect-[3/4] o Dropzone inicial */}
+        {recentGames.length === 0 ? (
+          <button
+            type="button"
+            onClick={onPickGame}
+            disabled={busy !== null}
+            className={`flex h-64 w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed bg-[#141418] transition ${
+              dragOver
+                ? "border-cyan-400 bg-cyan-500/10"
+                : "border-zinc-800 hover:border-cyan-500/45"
+            }`}
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-zinc-900 border border-zinc-800 text-cyan-400">
+              <FolderIcon className="w-7 h-7" />
+            </div>
+            <div className="text-base font-semibold text-zinc-100">
+              {busy === "scan" ? t.dropScanning : t.dropPrompt}
+            </div>
+            <div className="text-sm text-zinc-500">{t.dropSub}</div>
+          </button>
+        ) : filteredGames.length === 0 ? (
+          <div className="rounded-2xl border border-zinc-800 bg-[#141418] p-10 text-center text-sm text-zinc-400">
+            {t.noSearchMatches}
+          </div>
+        ) : (
+          <div
+            className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5 rounded-2xl transition ${
+              dragOver ? "ring-2 ring-cyan-400/70 p-2 bg-cyan-500/5" : ""
+            }`}
+          >
+            {filteredGames.map((rg) => (
+              <div
+                key={rg.path}
+                className="group relative aspect-[3/4] overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#141418] shadow-lg transition hover:-translate-y-0.5 hover:border-cyan-500/55 flex flex-col"
+              >
+                {/* Póster / Carátula */}
+                <div
+                  onClick={() => onLoadRecent(rg.path)}
+                  className="relative flex-1 w-full cursor-pointer overflow-hidden bg-gradient-to-br from-sky-950/80 via-[#151720] to-[#0e0e13]"
+                >
+                  {rg.cover_data_url ? (
+                    <img
+                      src={rg.cover_data_url}
+                      alt={rg.exe_name}
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4">
+                      {rg.icon_data_url ? (
+                        <img
+                          src={rg.icon_data_url}
+                          alt=""
+                          className="h-16 w-16 rounded-2xl shadow-xl"
+                        />
+                      ) : (
+                        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-900/90 border border-zinc-800 text-cyan-400">
+                          <GamepadIcon className="w-8 h-8" />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#101015] to-transparent" />
+
+                  {rg.detected_anticheat && rg.detected_anticheat.length > 0 && (
+                    <div
+                      title={t.antiCheatWarningTitle(rg.detected_anticheat.join(", "))}
+                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-950/90 px-2 py-0.5 text-[11px] font-semibold text-amber-200 shadow-sm backdrop-blur"
+                    >
+                      <span>⚠</span>
+                      <span>{t.antiCheatBadge}</span>
+                    </div>
+                  )}
+
+                  {/* Controles superiores en hover (Carátula y ×) */}
+                  <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between opacity-0 group-hover:opacity-100 transition">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChangeCover(rg.path);
+                      }}
+                      className="rounded-lg bg-zinc-950/85 border border-zinc-700/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-cyan-400/60 hover:text-cyan-300 backdrop-blur"
+                    >
+                      {t.changeCover}
+                    </button>
+                    <button
+                      type="button"
+                      title={t.removeRecent}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveRecent(rg.path);
+                      }}
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/85 border border-zinc-700/80 text-sm text-zinc-300 hover:bg-red-500/25 hover:border-red-400/50 hover:text-red-300 backdrop-blur"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+
+                {/* Barra inferior oscura estilo Heroic (p-3) */}
+                <div className="shrink-0 bg-[#101015] border-t border-zinc-800/80 p-3 flex items-center justify-between gap-2">
+                  <div
+                    onClick={() => onLoadRecent(rg.path)}
+                    className="min-w-0 cursor-pointer"
+                  >
+                    <div
+                      title={rg.exe_name}
+                      className="truncate text-sm font-semibold text-zinc-100"
+                    >
+                      {cleanDisplayTitle(rg.exe_name)}
+                    </div>
+                    <div
+                      title={rg.path}
+                      className="truncate font-mono text-[10px] text-zinc-500 mt-0.5"
+                    >
+                      {rg.exe_name}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      title={t.configureGameTip}
+                      onClick={() => onLoadRecent(rg.path)}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-[#18181f] text-zinc-300 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                    >
+                      <SlidersIcon className="w-4 h-4" />
+                    </button>
+                    {rg.exe_path && (
+                      <button
+                        type="button"
+                        title={t.launchGame}
+                        onClick={() => onLaunchGame(rg.exe_path!)}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-cyan-400 text-zinc-950 shadow-sm shadow-cyan-500/30 hover:brightness-110 transition"
+                      >
+                        <PlayIcon className="w-4 h-4 ml-0.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VISTA CONFIGURACIÓN DE JUEGO SELECCIONADO
+  // =========================================================================
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 overflow-y-auto px-8 py-7 space-y-6">
+        {/* Botón ← Volver a la biblioteca prominente arriba a la izquierda */}
+        <div className="flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={onBackToGames}
+            disabled={busy !== null}
+            className="inline-flex items-center gap-2 rounded-xl border border-zinc-700/90 bg-[#141418] px-5 py-2.5 text-sm font-semibold text-zinc-100 hover:border-cyan-500/50 hover:text-cyan-300 transition disabled:opacity-50"
+          >
+            {t.backToGames}
+          </button>
+        </div>
+
+        {updatesBanner}
+
+        {/* Tarjeta Hero del juego */}
+        <section
+          className={`rounded-2xl border bg-gradient-to-br from-[#141418] to-[#111116] p-6 transition ${
+            dragOver ? "border-cyan-400" : "border-zinc-800/90"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="truncate text-2xl font-bold tracking-tight text-white">
+                  {game.report.primary_exe.file_name}
+                </h2>
+                {installed ? (
+                  <span className="rounded-full border border-cyan-500/35 bg-cyan-500/15 px-3 py-1 text-xs font-semibold text-cyan-300">
+                    {t.statusInstalled(installed.optiscaler_version ?? "")}
+                  </span>
+                ) : game.report.has_existing_opti_install ? (
+                  <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300">
+                    {t.statusPrev}
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
+                    {t.statusClean}
+                  </span>
+                )}
+                {game.report.detected_files.reshade_detected && (
+                  <span className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs text-zinc-300">
+                    {t.reshadeDetected}
+                  </span>
+                )}
+                {hasCustomOptiDll && (
+                  <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-xs font-semibold text-cyan-300">
+                    ⚙ {t.customOptiBadge}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1.5 truncate font-mono text-xs text-zinc-500">
+                {game.report.target_install_dir}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onLaunchGame(game.report.primary_exe.exe_path)}
+                disabled={busy !== null}
+                className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
+              >
+                ▶ {t.launchGame}
+              </button>
+              <button
+                type="button"
+                onClick={onPickGame}
+                disabled={busy !== null}
+                className="rounded-xl border border-zinc-700 bg-[#0c0c0f] px-5 py-2.5 text-sm font-semibold text-zinc-200 hover:border-cyan-500/40 hover:text-cyan-300 transition disabled:opacity-50"
+              >
+                {t.changeGame}
+              </button>
+            </div>
+          </div>
+
+          {/* Advertencia de Anti-Cheat detectado */}
+          {detectedAntiCheat.length > 0 && (
+            <div className="mt-5 flex items-start gap-3 rounded-xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-amber-100">
+              <span className="mt-0.5 text-base leading-none text-amber-300 shrink-0">
+                ⚠
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-sm font-semibold text-amber-200">
+                  {t.antiCheatWarningTitle(detectedAntiCheat.join(", "))}
+                </div>
+                <p className="text-xs leading-relaxed text-amber-200/85">
+                  {t.antiCheatWarningBody}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Controles Proxy DLL + Presets rápidos */}
+          <div className="mt-5 grid grid-cols-1 gap-5 border-t border-zinc-800/70 pt-5 sm:grid-cols-2">
+            <label className="flex flex-col gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              {t.proxyDll}
+              <select
+                value={effectiveProxy}
+                disabled={!!installed || busy !== null}
+                onChange={(e) => onChangeProxy(e.target.value)}
+                className="h-11 rounded-xl border border-zinc-700/80 bg-[#0c0c0f] px-3.5 text-sm text-zinc-100 outline-none focus:border-cyan-500/60 disabled:opacity-50"
+              >
+                {game.all_proxies.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                    {p === game.report.proxy_recommendation.recommended_proxy
+                      ? ` (${t.recommended})`
+                      : conflicts.includes(p)
+                        ? ` (${t.inUse})`
+                        : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                {t.quickPreset}
+              </span>
+              <div className="flex items-center gap-2">
+                {presets.map((p) => {
+                  const active = presetId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={!!installed || busy !== null}
+                      onClick={() => onApplyPreset(p.id)}
+                      className={`h-11 flex-1 rounded-xl border px-3 text-sm font-semibold transition disabled:opacity-50 ${
+                        active
+                          ? "border-cyan-400/55 bg-cyan-500/15 text-cyan-300"
+                          : "border-zinc-800 bg-[#0c0c0f] text-zinc-400 hover:text-zinc-100"
+                      }`}
+                    >
+                      {getPresetName(lang, p.id, p.name)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Botón de 1 clic para copiar WINEDLLOVERRIDES */}
+          <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#0c0c0f] py-2 pl-4 pr-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="shrink-0 rounded-md bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                {t.wineCopyLabel}
+              </span>
+              <code className="truncate font-mono text-xs text-cyan-300">
+                {wineOverrideCommand}
+              </code>
+            </div>
+            <button
+              type="button"
+              title={t.copyWineOverridesTip(wineOverrideCommand)}
+              onClick={onCopyLaunch}
+              className="shrink-0 rounded-lg bg-zinc-800 px-4 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-cyan-500/20 hover:text-cyan-200 transition"
+            >
+              {copied ? t.copied : t.copy}
+            </button>
+          </div>
+        </section>
+
+        {/* Editor rápido de OptiScaler.ini */}
+        {effectiveIni && (
+          <section className="rounded-2xl border border-zinc-800/90 bg-[#141418]">
+            <button
+              type="button"
+              onClick={() => setIniOpen((o) => !o)}
+              className="flex w-full items-center justify-between px-6 py-4 text-sm font-semibold text-zinc-100 hover:text-white"
+            >
+              <span>⚙ {t.iniTitle}</span>
+              <span className="text-zinc-500">{iniOpen ? "▾" : "▸"}</span>
+            </button>
+            {iniOpen && (
+              <div className="border-t border-zinc-800/70 px-6 py-5 space-y-5">
+                {/* Selector de presets rápidos para OptiScaler.ini */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mr-1">
+                    {t.iniPresetsLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIniDraft({
+                        ...effectiveIni,
+                        overlay_menu: true,
+                        show_fps: false,
+                        dxgi_spoof: true,
+                        override_sharpness: true,
+                        sharpness: 0.3,
+                        hdr_enabled: false,
+                        fps_cap: 0,
+                      })
+                    }
+                    className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                  >
+                    {t.iniPresetQuality}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIniDraft({
+                        ...effectiveIni,
+                        overlay_menu: true,
+                        show_fps: true,
+                        dxgi_spoof: true,
+                        override_sharpness: true,
+                        sharpness: 0.2,
+                        hdr_enabled: false,
+                        fps_cap: 0,
+                      })
+                    }
+                    className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                  >
+                    {t.iniPresetPerfFg}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setIniDraft({
+                        ...effectiveIni,
+                        overlay_menu: true,
+                        show_fps: true,
+                        dxgi_spoof: true,
+                        override_sharpness: false,
+                        sharpness: 0.0,
+                        hdr_enabled: false,
+                        fps_cap: 0,
+                      })
+                    }
+                    className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                  >
+                    {t.iniPresetDebug}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effectiveIni.overlay_menu}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          overlay_menu: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-cyan-400 rounded"
+                    />
+                    {t.iniOverlay}
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effectiveIni.show_fps}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          show_fps: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-cyan-400 rounded"
+                    />
+                    {t.iniShowFps}
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effectiveIni.dxgi_spoof}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          dxgi_spoof: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-cyan-400 rounded"
+                    />
+                    {t.iniDxgiSpoof}
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effectiveIni.hdr_enabled}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          hdr_enabled: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-cyan-400 rounded"
+                    />
+                    {t.iniHdr}
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+                  <div className="flex flex-col gap-2 text-xs text-zinc-400">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={effectiveIni.override_sharpness}
+                          onChange={(e) =>
+                            setIniDraft({
+                              ...effectiveIni,
+                              override_sharpness: e.target.checked,
+                            })
+                          }
+                          className="h-3.5 w-3.5 accent-cyan-400 rounded"
+                        />
+                        {t.iniSharpnessToggle}
+                      </label>
+                      <span className="font-mono text-xs text-cyan-300">
+                        {effectiveIni.sharpness.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      disabled={!effectiveIni.override_sharpness}
+                      value={effectiveIni.sharpness}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          sharpness: Number(e.target.value),
+                        })
+                      }
+                      className="h-10 w-full accent-cyan-400 disabled:opacity-40"
+                    />
+                  </div>
+
+                  <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                    {t.iniMenuKey}
+                    <select
+                      value={effectiveIni.shortcut_key}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          shortcut_key: e.target.value,
+                        })
+                      }
+                      className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100"
+                    >
+                      {MENU_KEYS.map((k) => (
+                        <option key={k.value} value={k.value}>
+                          {k.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                    {t.iniFpsCap}
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={effectiveIni.fps_cap}
+                      onChange={(e) =>
+                        setIniDraft({
+                          ...effectiveIni,
+                          fps_cap: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm font-mono text-zinc-100"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSaveIni(effectiveIni);
+                      setIniDraft(null);
+                    }}
+                    className="rounded-xl bg-cyan-500/15 border border-cyan-500/45 px-5 py-2.5 text-sm font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
+                  >
+                    {iniSaved ? `✓ ${t.iniSaved}` : t.iniSave}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Grid de mods listos en caché */}
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+              {t.modsReady(cachedComponents.length)}
+            </h3>
+            {missingSelectedCount > 0 && !installed && (
+              <button
+                onClick={onGoToDownloads}
+                className="text-xs font-medium text-amber-300 hover:text-amber-200 transition"
+              >
+                {t.missingFromPreset(missingSelectedCount)}
+              </button>
+            )}
+          </div>
+
+          {cachedComponents.length === 0 ? (
+            <div className="rounded-2xl border border-zinc-800/80 bg-[#141418] p-8 text-center space-y-4">
+              <p className="text-sm text-zinc-400">{t.noCachedMods}</p>
+              <button
+                onClick={onGoToDownloads}
+                className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:brightness-110 transition"
+              >
+                {t.goToDownloads}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {cachedComponents.map((comp) => {
+                const checked = selectedInstallIds.includes(comp.id);
+                const cState = cacheMap.get(comp.id);
+                const locked = !!installed || comp.id === "optiscaler";
+
+                return (
+                  <label
+                    key={comp.id}
+                    className={`flex items-center justify-between gap-3 rounded-xl border p-4 transition ${
+                      checked
+                        ? "border-cyan-500/40 bg-[#141418]"
+                        : "border-zinc-800/70 bg-[#141418]/50 opacity-70"
+                    } ${locked ? "" : "cursor-pointer hover:border-zinc-700"}`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={locked || busy !== null}
+                        onChange={() => onToggleInstallId(comp.id)}
+                        className="h-4 w-4 shrink-0 accent-cyan-400 rounded"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-[15px] font-medium text-zinc-100">
+                          {comp.name}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500">
+                          <span>{CAT_BADGE[comp.category]}</span>
+                          <span>·</span>
+                          <span className="font-mono text-zinc-400">
+                            {cState?.cached_tag ?? "local"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs text-zinc-300">
+                      {formatMb(cState?.size_bytes)}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Barra de acción inferior sticky */}
+      <div className="shrink-0 border-t border-zinc-800/80 bg-[#111115]/95 px-8 py-4 backdrop-blur flex items-center justify-between gap-4">
+        <div className="text-sm text-zinc-400">
+          {installed ? (
+            <span>
+              {t.managedFiles(installed.files_count)}{" "}
+              <code className="font-mono text-cyan-300">{installed.proxy_dll}</code>
+            </span>
+          ) : (
+            <span>
+              <strong className="text-zinc-100">{readySelectedIds.length}</strong>{" "}
+              {t.modsToCopy(readySelectedIds.length)} ·{" "}
+              <span className="font-mono font-semibold text-cyan-300">
+                ~{formatMb(copyBytes)}
+              </span>{" "}
+              {t.toCopy}
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            title={t.copyWineOverridesTip(wineOverrideCommand)}
+            onClick={onCopyLaunch}
+            className="rounded-xl border border-zinc-700/90 bg-[#141418] px-3.5 py-3 text-xs font-semibold text-zinc-300 hover:border-cyan-500/45 hover:text-cyan-300 transition"
+          >
+            {copied ? `✓ ${t.copied}` : t.copyWineOverridesBtn}
+          </button>
+
+          <button
+            onClick={installed ? onUninstall : onInstall}
+            disabled={
+              busy !== null ||
+              (!installed &&
+                (game.report.has_existing_opti_install || readySelectedIds.length === 0))
+            }
+            className={`rounded-xl px-6 py-3 text-sm font-semibold transition disabled:opacity-50 ${
+              installed
+                ? "border border-zinc-700 bg-[#18181b] text-zinc-100 hover:border-red-500/50 hover:text-red-300"
+                : "bg-gradient-to-r from-sky-500 to-cyan-400 text-zinc-950 hover:brightness-110 shadow-md shadow-cyan-500/20"
+            }`}
+          >
+            {busy === "install"
+              ? t.installing
+              : busy === "uninstall"
+                ? t.uninstalling
+                : installed
+                  ? t.uninstallBtn
+                  : t.installBtn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

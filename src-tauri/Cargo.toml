@@ -1,0 +1,40 @@
+[package]
+name = "optideck"
+version = "1.0.0"
+description = "Minimalist cross-platform manager for OptiScaler, Frame Generation, XeSS, and DLSS components (Windows 11 & Linux/Proton)"
+authors = ["OptiDeck Contributors"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "optideck_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri v2 Core & Plugins
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+# Async Runtime & HTTP Client (rustls-tls ensures zero OpenSSL build friction on Windows & Linux)
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Integrity, Filesystem Traversal & Archive Extraction (.zip and .7z used by OptiScaler releases)
+sha2 = "0.10"
+walkdir = "2"
+zip = "2.2"
+sevenz-rust = "0.6"
+
+# Cross-Platform Persistent Directories (Windows KnownFolders / Linux XDG)
+directories = "5"
+
+# Error Handling
+thiserror = "1"

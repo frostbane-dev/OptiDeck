@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="OptiDeck — Modular OptiScaler &amp; Frame-Gen Manager">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0e14" />
+      <stop offset="55%" stop-color="#0f141e" />
+      <stop offset="100%" stop-color="#11151d" />
+    </linearGradient>
+
+    <radialGradient id="cyanGlow" cx="28%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.18" />
+      <stop offset="60%" stop-color="#06b6d4" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="violetGlow" cx="82%" cy="28%" r="44%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.14" />
+      <stop offset="60%" stop-color="#8b5cf6" stop-opacity="0.03" />
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="topAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0" />
+      <stop offset="35%" stop-color="#06b6d4" stop-opacity="0.7" />
+      <stop offset="68%" stop-color="#8b5cf6" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="iconTileBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111926" />
+      <stop offset="100%" stop-color="#090d14" />
+    </linearGradient>
+
+    <linearGradient id="cyanStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="55%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+
+    <linearGradient id="accentBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#8b5cf6" />
+    </linearGradient>
+
+    <pattern id="subtleGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#94a3b8" stroke-opacity="0.045" stroke-width="1" />
+    </pattern>
+
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="1200" height="320" rx="20" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <!-- Base dark background -->
+    <rect width="1200" height="320" fill="url(#bgGrad)" />
+    <rect width="1200" height="320" fill="url(#subtleGrid)" />
+
+    <!-- Ambient cyan & violet glows -->
+    <rect width="1200" height="320" fill="url(#cyanGlow)" />
+    <rect width="1200" height="320" fill="url(#violetGlow)" />
+
+    <!-- Top subtle gradient hairline -->
+    <rect x="140" y="0" width="920" height="2" fill="url(#topAccent)" />
+
+    <!-- Subtle decorative geometric rings on far right -->
+    <g opacity="0.09" fill="none" stroke="#8b5cf6" stroke-width="1.2">
+      <rect x="990" y="72" width="132" height="132" rx="24" />
+      <rect x="954" y="114" width="112" height="112" rx="20" stroke="#06b6d4" />
+    </g>
+
+    <!-- Main centered-left lockup -->
+    <g transform="translate(215, 96)">
+      <!-- App Icon Tile (matching src-tauri/icons) -->
+      <rect x="0" y="0" width="128" height="128" rx="28" fill="url(#iconTileBg)" stroke="#1e293b" stroke-width="1.5" />
+
+      <!-- Back overlapping frame -->
+      <rect x="24" y="50" width="52" height="52" rx="12" fill="none" stroke="#0e7490" stroke-width="5.5" opacity="0.72" />
+
+      <!-- Front overlapping frame -->
+      <rect x="44" y="24" width="60" height="60" rx="14" fill="none" stroke="url(#cyanStroke)" stroke-width="6.5" />
+
+      <!-- Center rotated diamond + dark core -->
+      <g transform="translate(74, 54) rotate(45)">
+        <rect x="-15" y="-15" width="30" height="30" rx="6" fill="url(#cyanStroke)" />
+      </g>
+      <circle cx="74" cy="54" r="6.5" fill="#0b0e14" />
+
+      <!-- Diagonal cyan accent slash -->
+      <line x1="39" y1="88" x2="57" y2="70" stroke="#67e8f9" stroke-width="5.5" stroke-linecap="round" />
+
+      <!-- Title & Subtitle -->
+      <g transform="translate(164, 0)">
+        <text
+          x="0"
+          y="58"
+          fill="#f8fafc"
+          font-family="Inter, 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+          font-size="66"
+          font-weight="700"
+          letter-spacing="-1.6"
+        >OptiDeck</text>
+
+        <text
+          x="2"
+          y="96"
+          fill="#94a3b8"
+          font-family="Inter, 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+          font-size="22"
+          font-weight="400"
+          letter-spacing="0.3"
+        >Modular OptiScaler &amp; Frame-Gen Manager</text>
+
+        <rect x="2" y="114" width="76" height="3" rx="1.5" fill="url(#accentBar)" />
+      </g>
+    </g>
+
+    <!-- Crisp subtle border -->
+    <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="19.5" fill="none" stroke="#1e293b" stroke-width="1.5" />
+  </g>
+</svg>
