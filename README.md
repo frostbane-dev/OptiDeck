@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <strong>English</strong> | <a href="docs/README.es.md">Español</a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/Version-v1.0.0-06b6d4?style=flat-square&labelColor=11151d" alt="Version v1.0.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-1e293b?style=flat-square&labelColor=11151d" alt="Windows and Linux" />
   <img src="https://img.shields.io/badge/Built%20with-Tauri%20v2%20%2B%20Rust-8b5cf6?style=flat-square&labelColor=11151d" alt="Tauri v2 + Rust" />
@@ -10,61 +14,61 @@
 </p>
 
 <p align="center">
-  Gestor de escritorio modular para <strong>OptiScaler v10</strong> y mods de upscaling y frame-generation (DLSS, XeSS, FSR3/XeFG) en <strong>Windows 11</strong> y <strong>Linux / SteamOS / Proton</strong>.<br />
-  Diseñado para instalar, configurar y actualizar componentes en juegos single-player de forma limpia y reversible.
+  Modular desktop manager for <strong>OptiScaler v10</strong> and upscaling / frame-generation mods (DLSS, XeSS, FSR3/XeFG) on <strong>Windows 11</strong> and <strong>Linux / SteamOS / Proton</strong>.<br />
+  Built to install, configure, and update components cleanly and reversibly in single-player games.
 </p>
 
 ---
 
-## Características principales
+## Key Features
 
 ### Games / Install
-- Biblioteca visual con buscador, soporte *drag & drop*, carátulas personalizadas y extracción automática de iconos.
-- Detección inteligente de ejecutables (incluyendo `Binaries/Win64`), búsqueda *case-insensitive* para Linux y recomendación automática de Proxy DLL (`dxgi.dll`, `winmm.dll`, `version.dll`, etc.).
-- Presets rápidos (`Mínimo`, `Estándar`, `Full Stack`), actualización masiva desde caché y editor integrado de `OptiScaler.ini`.
+- Visual game library with search, drag-and-drop support, custom cover art, and automatic icon extraction.
+- Smart executable detection (including `Binaries/Win64`), case-insensitive Linux scanning, and automatic Proxy DLL recommendation (`dxgi.dll`, `winmm.dll`, `version.dll`, etc.).
+- Quick presets (`Minimal`, `Standard`, `Full Stack`), batch cache updates across installed games, and a built-in `OptiScaler.ini` editor.
 
 ### Downloads & Cache
-- Catálogo modular (`sources.json`) con descargas directas desde GitHub Releases, progreso en tiempo real y notas de versión en Markdown.
-- Soporte para canales de OptiScaler (*Nightly*, *Stable*, *cdozdil Fork*), `OptiScaler.dll` custom, repositorios propios (`custom_mods.json`) y GitHub PAT.
-- Gestión de caché configurable, importación local y exportación de **Pack Portable**.
+- Modular catalog (`sources.json`) with direct GitHub Releases downloads, real-time progress, and Markdown release notes.
+- Support for OptiScaler channels (*Nightly*, *Stable*, *cdozdil Fork*), custom `OptiScaler.dll` overrides, user-defined repositories (`custom_mods.json`), and GitHub PATs.
+- Configurable local cache management, local mod imports, and **Portable Pack** export.
 
 ### Activity Log
-- Consola en tiempo real con niveles (`INFO`, `OK`, `WARN`, `ERR`), contador de errores, copia al portapapeles e interfaz bilingüe (`ES` / `EN`).
-- Registro automático de errores fatales en `crash.log`.
+- Real-time console with severity levels (`INFO`, `OK`, `WARN`, `ERR`), error counter, clipboard copy, and bilingual UI (`EN` / `ES`).
+- Automatic fatal error capture to `crash.log`.
 
-### Seguridad y Rollback
-- Verificación de integridad `SHA-256`, respaldo automático en `_opti_backup/` y manifiesto `_opti_manifest.json` por juego.
-- **Rollback automático** ante cualquier error durante la instalación y desinstalación limpia sin residuos.
-- Detección preventiva de ReShade y sistemas Anti-Cheat antes de modificar la carpeta del juego.
-
----
-
-## Instalación
-
-Descarga el instalador para tu sistema desde la pestaña **[Releases](../../releases)**:
-
-- **Windows (x64):** instalador `.msi`, `-setup.exe` (NSIS) o ejecutable portable `optideck.exe`.
-- **Linux / SteamOS (x64):** `.AppImage` (`chmod +x OptiDeck*.AppImage`) o paquete `.deb` (`sudo apt install ./OptiDeck*.deb`).
+### Safety & Rollback
+- `SHA-256` integrity verification, automatic backups in `_opti_backup/`, and a per-game `_opti_manifest.json`.
+- **Automatic rollback** on installation failure and clean uninstall with no leftover files.
+- Preventive detection of ReShade and Anti-Cheat systems before modifying any game directory.
 
 ---
 
-## Uso rápido
+## Installation
 
-1. Abre **Downloads & Cache** y descarga los componentes recomendados.
-2. En **Games**, añade o arrastra la carpeta del juego que quieras configurar.
-3. Revisa el **Proxy DLL** sugerido, selecciona un preset o los mods deseados y pulsa **Instalar**.
-4. *(Linux / Proton)* Copia el parámetro de lanzamiento desde el botón integrado y pégalo en las propiedades del juego en Steam:
+Download the package for your platform from **[Releases](https://github.com/frostbane-dev/OptiDeck/releases)**:
+
+- **Windows (x64):** `.msi` installer, `-setup.exe` (NSIS), or standalone `optideck.exe`.
+- **Linux / SteamOS (x64):** `.AppImage` (`chmod +x OptiDeck*.AppImage`) or `.deb` package (`sudo apt install ./OptiDeck*.deb`).
+
+---
+
+## Quick Start
+
+1. Open **Downloads & Cache** and download the recommended components.
+2. Go to **Games** and add or drag-and-drop your game folder.
+3. Review the suggested **Proxy DLL**, pick a preset or individual mods, and click **Install**.
+4. *(Linux / Proton)* Copy the launch option using the built-in button and paste it into the game's Steam launch options:
    ```bash
    WINEDLLOVERRIDES="<proxy>=n,b" %command%
    ```
 
-> **Aviso importante:** Usa OptiDeck únicamente en juegos **single-player / offline**; nunca lo utilices en títulos multijugador con sistemas Anti-Cheat.
+> **Important:** Use OptiDeck only with **single-player / offline** games—never in multiplayer titles protected by Anti-Cheat.
 
 ---
 
-## Compilar desde código fuente
+## Build from Source
 
-Requisitos: **Node.js 20+**, **Rust 1.77.2+** y dependencias de WebKitGTK/Tauri en Linux.
+Requirements: **Node.js 20+**, **Rust 1.77.2+**, and WebKitGTK/Tauri system dependencies on Linux.
 
 ```bash
 npm install
