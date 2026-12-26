@@ -74,8 +74,10 @@ jobs:
           releaseName: "OptiDeck v__VERSION__"
           releaseBody: |
             ## OptiDeck v__VERSION__
-            - **Windows 11 (x64):** Ejecutable standalone `.exe` e instaladores `.msi` y `-setup.exe` (NSIS)
-            - **Linux / SteamOS / Proton (x64):** `.AppImage` y `.deb`
+
+            ### Installation
+            - **Windows (x64):** `.msi` installer, `-setup.exe` (NSIS), or standalone `optideck.exe`.
+            - **Linux / SteamOS (x64):** `.AppImage` (`chmod +x OptiDeck*.AppImage`) or `.deb` (`sudo apt install ./OptiDeck*.deb`).
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
@@ -93,3 +95,65 @@ jobs:
             throw "Standalone executable not found at $exe"
           }
           gh release upload $tag $exe --clobber
+
+  update-release-notes:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate and publish release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v${VERSION}"
+          fi
+          VER_CLEAN="${TAG#v}"
+
+          CHANGELOG_SECTION=""
+          if [ -f CHANGELOG.md ]; then
+            CHANGELOG_SECTION=$(awk -v ver="$VER_CLEAN" '
+              BEGIN { in_sec = 0 }
+              /^## / {
+                if (in_sec) exit
+                if ($0 ~ "^## \\[?v?" ver "(\\]|\\s|$)") { in_sec = 1; next }
+              }
+              in_sec { print }
+            ' CHANGELOG.md | sed '/./,$!d')
+          fi
+
+          AUTO_NOTES=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="$TAG" \
+            --jq '.body' 2>/dev/null || true)
+
+          {
+            echo "## OptiDeck ${TAG}"
+            echo ""
+            if [ -n "$CHANGELOG_SECTION" ]; then
+              echo "$CHANGELOG_SECTION"
+              echo ""
+            fi
+            echo '### Installation'
+            echo ''
+            echo '- **Windows (x64):**'
+            echo '  - `.msi` or `-setup.exe` (NSIS) installer.'
+            echo '  - `optideck.exe` standalone portable executable.'
+            echo '- **Linux / SteamOS (x64):**'
+            echo '  - `.AppImage` (`chmod +x OptiDeck*.AppImage`).'
+            echo '  - `.deb` package (`sudo apt install ./OptiDeck*.deb`).'
+            echo ''
+            echo '> **Note:** Use OptiDeck only with **single-player / offline** games—never in multiplayer titles protected by Anti-Cheat.'
+            if [ -n "$AUTO_NOTES" ]; then
+              echo ""
+              echo "---"
+              echo ""
+              echo "$AUTO_NOTES"
+            fi
+          } > release_notes.md
+
+          gh release edit "$TAG" --title "OptiDeck ${TAG}" --notes-file release_notes.md
