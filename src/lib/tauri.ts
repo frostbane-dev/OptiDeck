@@ -9,9 +9,12 @@ import type {
   DownloadOutcome,
   GameStatus,
   ImportCustomModsPayload,
+  IniPreset,
   LaunchOptionsPayload,
   QuickIniConfig,
+  StoredDllVersion,
   UpdateAllGamesSummary,
+  UpscalerDllKind,
 } from "../types/catalog";
 
 export const getCatalogView = () => invoke<CatalogViewPayload>("get_catalog_view");
@@ -111,6 +114,46 @@ export const readOptiScalerIni = (targetDir: string) =>
 
 export const writeOptiScalerIni = (targetDir: string, config: QuickIniConfig) =>
   invoke<void>("write_optiscaler_ini", { targetDir, config });
+
+export const listIniPresets = () => invoke<IniPreset[]>("list_ini_presets");
+
+export const saveIniPreset = (
+  name: string,
+  config: QuickIniConfig,
+  id?: string | null
+) => invoke<IniPreset[]>("save_ini_preset", { name, config, id: id ?? null });
+
+export const renameIniPreset = (id: string, newName: string) =>
+  invoke<IniPreset[]>("rename_ini_preset", { id, newName });
+
+export const deleteIniPreset = (id: string) =>
+  invoke<IniPreset[]>("delete_ini_preset", { id });
+
+export const listDllVersions = () =>
+  invoke<StoredDllVersion[]>("list_dll_versions");
+
+export const importDllVersion = (
+  kind: UpscalerDllKind,
+  label: string,
+  dllPath: string
+) => invoke<StoredDllVersion>("import_dll_version", { kind, label, dllPath });
+
+export const deleteDllVersion = (versionId: string) =>
+  invoke<void>("delete_dll_version", { versionId });
+
+export const getGameDllOverrides = (targetDir: string) =>
+  invoke<Record<string, string>>("get_game_dll_overrides", { targetDir });
+
+export const applyGameDllOverride = (
+  targetDir: string,
+  kind: UpscalerDllKind,
+  versionId: string | null
+) =>
+  invoke<Record<string, string>>("apply_game_dll_override", {
+    targetDir,
+    kind,
+    versionId,
+  });
 
 export const readImageDataUrl = (path: string) =>
   invoke<string>("read_image_data_url", { path });

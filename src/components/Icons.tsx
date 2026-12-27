@@ -98,3 +98,14 @@ export function SearchIcon({ className = "w-4 h-4" }: { className?: string }) {
     </svg>
   );
 }
+
+export function ChartIcon({ className = "w-4 h-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d="M3 3v18h18" />
+      <rect x="7" y="10" width="3" height="7" rx="1" />
+      <rect x="12" y="6" width="3" height="11" rx="1" />
+      <rect x="17" y="13" width="3" height="4" rx="1" />
+    </svg>
+  );
+}

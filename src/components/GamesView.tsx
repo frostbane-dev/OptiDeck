@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { getPresetName, STRINGS, type Lang } from "../i18n";
+import { detectModConflicts } from "../lib/conflicts";
 import {
   FolderIcon,
   GamepadIcon,
   PlayIcon,
   SearchIcon,
   SlidersIcon,
+  TrashIcon,
 } from "./Icons";
 import type {
   CacheStatus,
@@ -13,10 +15,13 @@ import type {
   ComponentCategory,
   ComponentSource,
   GameStatus,
+  IniPreset,
   LaunchOptionsPayload,
   QuickIniConfig,
   RecentGame,
+  StoredDllVersion,
   UpdateAllGamesSummary,
+  UpscalerDllKind,
 } from "../types/catalog";
 
 interface GamesViewProps {
@@ -34,8 +39,13 @@ interface GamesViewProps {
   dragOver: boolean;
   busy: string | null;
   hasCustomOptiDll: boolean;
+  optiScalerChannel: string | null;
   iniConfig: QuickIniConfig | null;
   iniSaved: boolean;
+  iniPresets: IniPreset[];
+  dllVersions: StoredDllVersion[];
+  gameDllOverrides: Record<string, string>;
+  dllNotice: string | null;
   updateAllSummary: UpdateAllGamesSummary | null;
   onUpdateAllGames: () => void;
   onDismissUpdateAllSummary: () => void;
@@ -53,6 +63,15 @@ interface GamesViewProps {
   onCopyLaunch: () => void;
   onGoToDownloads: () => void;
   onSaveIni: (cfg: QuickIniConfig) => void;
+  onSaveIniPreset: (name: string, cfg: QuickIniConfig) => Promise<void>;
+  onRenameIniPreset: (id: string, newName: string) => Promise<void>;
+  onDeleteIniPreset: (id: string) => Promise<void>;
+  onImportDllVersion: (kind: UpscalerDllKind, label: string) => Promise<void>;
+  onDeleteDllVersion: (versionId: string) => Promise<void>;
+  onSelectGameDllOverride: (
+    kind: UpscalerDllKind,
+    versionId: string | null
+  ) => Promise<void>;
 }
 
 const CAT_BADGE: Record<ComponentCategory, string> = {
@@ -70,6 +89,28 @@ const MENU_KEYS = [
   { label: "F2 (0x71)", value: "0x71" },
   { label: "F11 (0x7A)", value: "0x7A" },
   { label: "F12 (0x7B)", value: "0x7B" },
+];
+
+const UPSCALER_DLL_SLOTS: Array<{
+  kind: UpscalerDllKind;
+  title: string;
+  dllName: string;
+}> = [
+  {
+    kind: "fsr",
+    title: "AMD FSR",
+    dllName: "amd_fidelityfx_upscaler_dx12.dll",
+  },
+  {
+    kind: "dlss",
+    title: "NVIDIA DLSS",
+    dllName: "nvngx_dlss.dll",
+  },
+  {
+    kind: "xess",
+    title: "Intel XeSS",
+    dllName: "libxess.dll",
+  },
 ];
 
 function formatMb(bytes: number | null | undefined): string {
@@ -97,8 +138,13 @@ export function GamesView({
   dragOver,
   busy,
   hasCustomOptiDll,
+  optiScalerChannel,
   iniConfig,
   iniSaved,
+  iniPresets,
+  dllVersions,
+  gameDllOverrides,
+  dllNotice,
   updateAllSummary,
   onUpdateAllGames,
   onDismissUpdateAllSummary,
@@ -116,13 +162,39 @@ export function GamesView({
   onCopyLaunch,
   onGoToDownloads,
   onSaveIni,
+  onSaveIniPreset,
+  onRenameIniPreset,
+  onDeleteIniPreset,
+  onImportDllVersion,
+  onDeleteDllVersion,
+  onSelectGameDllOverride,
 }: GamesViewProps) {
   const t = STRINGS[lang];
   const [search, setSearch] = useState("");
   const [iniDraft, setIniDraft] = useState<QuickIniConfig | null>(null);
   const [iniOpen, setIniOpen] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
+  const [presetError, setPresetError] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [dllPanelOpen, setDllPanelOpen] = useState(false);
+  const [addingDllKind, setAddingDllKind] = useState<UpscalerDllKind | null>(null);
+  const [newDllLabel, setNewDllLabel] = useState("");
 
   const effectiveIni = iniDraft ?? iniConfig;
+
+  const modConflictWarning = useMemo(
+    () =>
+      detectModConflicts({
+        hasCustomOptiDll,
+        optiScalerChannel,
+        selectedInstallIds,
+        catalogView,
+      }),
+    [hasCustomOptiDll, optiScalerChannel, selectedInstallIds, catalogView]
+  );
+
+  const activeDllOverrideCount = Object.keys(gameDllOverrides).length;
 
   const presets = catalogView?.catalog.presets ?? [];
   const allComponents = catalogView?.catalog.components ?? [];
@@ -803,14 +875,168 @@ export function GamesView({
                   </label>
                 </div>
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/70 pt-4">
+                  {/* Presets guardados por el usuario */}
+                  <div className="flex-1 min-w-[260px] space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-purple-300/90">
+                        {t.iniSavedPresetsLabel}
+                      </span>
+                      {iniPresets.length === 0 ? (
+                        <span className="text-xs text-zinc-500">
+                          {t.iniSavedPresetsEmpty}
+                        </span>
+                      ) : (
+                        iniPresets.map((preset) =>
+                          renamingId === preset.id ? (
+                            <div
+                              key={preset.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-purple-500/50 bg-[#0c0c0f] px-2 py-1"
+                            >
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && renameDraft.trim()) {
+                                    void onRenameIniPreset(
+                                      preset.id,
+                                      renameDraft.trim()
+                                    )
+                                      .then(() => {
+                                        setRenamingId(null);
+                                        setPresetError(null);
+                                      })
+                                      .catch((err) => setPresetError(String(err)));
+                                  } else if (e.key === "Escape") {
+                                    setRenamingId(null);
+                                  }
+                                }}
+                                autoFocus
+                                className="w-28 bg-transparent text-xs text-zinc-100 outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!renameDraft.trim()) return;
+                                  void onRenameIniPreset(
+                                    preset.id,
+                                    renameDraft.trim()
+                                  )
+                                    .then(() => {
+                                      setRenamingId(null);
+                                      setPresetError(null);
+                                    })
+                                    .catch((err) => setPresetError(String(err)));
+                                }}
+                                className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-purple-300 hover:bg-purple-500/20"
+                              >
+                                {t.iniRenameConfirm}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRenamingId(null)}
+                                className="rounded px-1 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              key={preset.id}
+                              className="inline-flex items-center rounded-lg border border-purple-500/35 bg-purple-500/10 overflow-hidden"
+                            >
+                              <button
+                                type="button"
+                                title={t.iniApplyPresetTip}
+                                onClick={() => {
+                                  setIniDraft(preset.config);
+                                  onSaveIni(preset.config);
+                                }}
+                                className="px-2.5 py-1 text-xs font-semibold text-purple-200 hover:bg-purple-500/20 transition"
+                              >
+                                {preset.name}
+                              </button>
+                              <button
+                                type="button"
+                                title={t.iniRenamePresetTip}
+                                onClick={() => {
+                                  setRenamingId(preset.id);
+                                  setRenameDraft(preset.name);
+                                }}
+                                className="px-1.5 py-1 text-[11px] text-purple-300/70 hover:bg-purple-500/20 hover:text-purple-100 transition"
+                              >
+                                ✎
+                              </button>
+                              <button
+                                type="button"
+                                title={t.iniDeletePresetTip}
+                                onClick={() => void onDeleteIniPreset(preset.id)}
+                                className="px-1.5 py-1 text-xs text-zinc-400 hover:bg-red-500/20 hover:text-red-300 transition"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )
+                        )
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={newPresetName}
+                        onChange={(e) => {
+                          setNewPresetName(e.target.value);
+                          setPresetError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && newPresetName.trim()) {
+                            void onSaveIniPreset(
+                              newPresetName.trim(),
+                              effectiveIni
+                            )
+                              .then(() => {
+                                setNewPresetName("");
+                                setPresetError(null);
+                              })
+                              .catch((err) => setPresetError(String(err)));
+                          }
+                        }}
+                        placeholder={t.iniSavePresetPlaceholder}
+                        className="h-9 w-64 max-w-full rounded-xl border border-zinc-700/90 bg-[#0c0c0f] px-3 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-500/60"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newPresetName.trim()}
+                        onClick={() => {
+                          void onSaveIniPreset(
+                            newPresetName.trim(),
+                            effectiveIni
+                          )
+                            .then(() => {
+                              setNewPresetName("");
+                              setPresetError(null);
+                            })
+                            .catch((err) => setPresetError(String(err)));
+                        }}
+                        className="h-9 rounded-xl border border-purple-500/45 bg-purple-500/15 px-3.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition disabled:opacity-40"
+                      >
+                        {t.iniSavePresetBtn}
+                      </button>
+                      {presetError && (
+                        <span className="text-xs text-red-400">{presetError}</span>
+                      )}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => {
                       onSaveIni(effectiveIni);
                       setIniDraft(null);
                     }}
-                    className="rounded-xl bg-cyan-500/15 border border-cyan-500/45 px-5 py-2.5 text-sm font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
+                    className="shrink-0 rounded-xl bg-cyan-500/15 border border-cyan-500/45 px-5 py-2.5 text-sm font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
                   >
                     {iniSaved ? `✓ ${t.iniSaved}` : t.iniSave}
                   </button>
@@ -818,6 +1044,167 @@ export function GamesView({
               </div>
             )}
           </section>
+        )}
+
+        {/* Selector de versiones de DLLs de upscalers por juego (Pruebas A/B) */}
+        <section className="rounded-2xl border border-zinc-800/90 bg-[#141418]">
+          <button
+            type="button"
+            onClick={() => setDllPanelOpen((o) => !o)}
+            className="flex w-full items-center justify-between px-6 py-4 text-sm font-semibold text-zinc-100 hover:text-white"
+          >
+            <div className="flex items-center gap-2.5">
+              <span>⇄ {t.dllSelectorTitle}</span>
+              {activeDllOverrideCount > 0 && (
+                <span className="rounded-full border border-purple-500/45 bg-purple-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-purple-200">
+                  {activeDllOverrideCount} {t.dllAppliedBadge}
+                </span>
+              )}
+            </div>
+            <span className="text-zinc-500">{dllPanelOpen ? "▾" : "▸"}</span>
+          </button>
+
+          {dllPanelOpen && (
+            <div className="border-t border-zinc-800/70 px-6 py-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-zinc-400">{t.dllSelectorSubtitle}</p>
+                {dllNotice && (
+                  <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                    {dllNotice}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                {UPSCALER_DLL_SLOTS.map((slot) => {
+                  const versions = dllVersions.filter((v) => v.kind === slot.kind);
+                  const selectedId = gameDllOverrides[slot.kind] ?? "";
+                  const selectedEntry = versions.find((v) => v.id === selectedId);
+                  const isAdding = addingDllKind === slot.kind;
+
+                  return (
+                    <div
+                      key={slot.kind}
+                      className="rounded-xl border border-zinc-800/80 bg-[#0c0c0f] p-3.5 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold uppercase tracking-wider text-purple-300">
+                              {slot.title}
+                            </span>
+                            <code className="font-mono text-xs text-zinc-400">
+                              {slot.dllName}
+                            </code>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={selectedId}
+                            disabled={busy !== null}
+                            onChange={(e) =>
+                              void onSelectGameDllOverride(
+                                slot.kind,
+                                e.target.value || null
+                              )
+                            }
+                            className="h-9 min-w-[220px] rounded-lg border border-zinc-700/90 bg-[#141418] px-3 text-xs text-zinc-100 outline-none focus:border-purple-500/60"
+                          >
+                            <option value="">{t.dllDefaultGlobal}</option>
+                            {versions.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.label} ({formatMb(v.size_bytes)})
+                              </option>
+                            ))}
+                          </select>
+
+                          {selectedEntry && (
+                            <button
+                              type="button"
+                              title={t.dllDeleteTip}
+                              disabled={busy !== null}
+                              onClick={() => void onDeleteDllVersion(selectedEntry.id)}
+                              className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-[#141418] text-zinc-400 hover:border-red-500/50 hover:text-red-300 transition"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => {
+                              setAddingDllKind(isAdding ? null : slot.kind);
+                              setNewDllLabel("");
+                            }}
+                            className="h-9 rounded-lg border border-purple-500/45 bg-purple-500/15 px-3 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition"
+                          >
+                            {t.dllAddVersionBtn}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isAdding && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/70 pt-2.5">
+                          <input
+                            type="text"
+                            value={newDllLabel}
+                            onChange={(e) => setNewDllLabel(e.target.value)}
+                            placeholder={t.dllLabelPrompt}
+                            autoFocus
+                            className="h-8 flex-1 min-w-[180px] rounded-lg border border-zinc-700 bg-[#141418] px-3 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-500/60"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onImportDllVersion(
+                                slot.kind,
+                                newDllLabel.trim()
+                              ).then(() => {
+                                setAddingDllKind(null);
+                                setNewDllLabel("");
+                              });
+                            }}
+                            className="h-8 rounded-lg bg-purple-500/25 border border-purple-400/50 px-3 text-xs font-semibold text-purple-100 hover:bg-purple-500/35 transition"
+                          >
+                            {t.dllAddVersionBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAddingDllKind(null)}
+                            className="h-8 rounded-lg px-2.5 text-xs text-zinc-400 hover:text-zinc-200"
+                          >
+                            {t.iniRenameCancel}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Advertencia no bloqueante de posibles conflictos de hooks */}
+        {!installed && modConflictWarning && (
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-500/45 bg-gradient-to-r from-amber-500/15 via-purple-500/10 to-transparent px-5 py-4 text-amber-100">
+            <span className="mt-0.5 text-lg leading-none text-amber-300 shrink-0">
+              ⚠
+            </span>
+            <div className="min-w-0 space-y-1">
+              <div className="text-sm font-semibold text-amber-200">
+                {t.conflictWarningTitle}
+              </div>
+              <p className="text-xs leading-relaxed text-amber-100/85">
+                {t.conflictWarningBody(
+                  modConflictWarning.customCoreLabel,
+                  modConflictWarning.conflictingMods.join(", ")
+                )}
+              </p>
+            </div>
+          </div>
         )}
 
         {/* Grid de mods listos en caché */}

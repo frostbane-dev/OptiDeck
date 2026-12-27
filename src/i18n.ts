@@ -65,6 +65,7 @@ export const STRINGS = {
   es: {
     navGames: "Juegos / Instalar",
     navDownloads: "Descargas y Caché",
+    navBenchmarks: "Benchmarks",
     navLogs: "Registro",
     cacheUpToDate: "Caché al día",
     cacheUpdates: "Actualizaciones",
@@ -171,6 +172,51 @@ export const STRINGS = {
     iniFpsCap: "Límite FPS (0 = libre)",
     iniSave: "Guardar INI",
     iniSaved: "Guardado",
+    iniSavedPresetsLabel: "Mis presets guardados:",
+    iniSavedPresetsEmpty: "Sin presets propios todavía.",
+    iniSavePresetPlaceholder: "Nombre del preset (ej. Cyberpunk FG)…",
+    iniSavePresetBtn: "+ Guardar preset",
+    iniApplyPresetTip: "Aplicar y guardar este preset en 1 clic",
+    iniRenamePresetTip: "Renombrar preset",
+    iniDeletePresetTip: "Eliminar preset",
+    iniRenameConfirm: "OK",
+    iniRenameCancel: "Cancelar",
+
+    dllSelectorTitle: "Selector de versiones de DLLs (Pruebas A/B)",
+    dllSelectorSubtitle:
+      "Almacena varias versiones locales y elige cuál inyectar en este juego sin sobreescribir la caché global.",
+    dllDefaultGlobal: "Por defecto (caché global)",
+    dllAddVersionBtn: "+ Añadir .dll",
+    dllLabelPrompt: "Etiqueta de versión (ej. 3.7.20):",
+    dllPickTitle: (dllName: string) => `Selecciona un archivo ${dllName}`,
+    dllDeleteTip: "Eliminar esta versión de la bóveda local",
+    dllAppliedBadge: "A/B activo",
+    dllInjectedNotice: (name: string) => `✓ ${name} aplicada para este juego`,
+
+    conflictWarningTitle: "Posible conflicto de hooks detectado (aviso no bloqueante)",
+    conflictWarningBody: (core: string, mods: string) =>
+      `Estás combinando ${core} con plugins de Frame Generation / hooks (${mods}). Algunas compilaciones custom o forks ya incluyen parches propios y pueden duplicar hooks (crasheos o pantalla negra). Puedes continuar igualmente o desmarcar los plugins redundantes.`,
+
+    benchTitle: "Comparador de Benchmarks (CSV / JSON)",
+    benchSubtitle:
+      "Importa capturas de MangoHud, CapFrameX o MSI Afterburner para comparar FPS promedio, 1% lows, 0.1% lows y frametime lado a lado.",
+    benchImportBtn: "+ Importar CSV / JSON",
+    benchClearAll: "Limpiar todo",
+    benchEmptyTitle: "Importa 2 o más capturas para compararlas lado a lado",
+    benchEmptySub:
+      "Compatible con CSV de MangoHud / MSI Afterburner y JSON de CapFrameX (o CSV/JSON genéricos con FPS/frametime).",
+    benchAvgFps: "FPS Promedio",
+    benchLow1: "1% Lows",
+    benchLow01: "0.1% Lows",
+    benchFrametime: "Frametime prom.",
+    benchSamples: (n: number) => `${n.toLocaleString()} muestras`,
+    benchBaseline: "Base",
+    benchSetBaseline: "Usar como base",
+    benchRenameTip: "Renombrar captura",
+    benchRemoveTip: "Quitar captura",
+    benchMetricCol: "Métrica",
+    benchBestBadge: "Mejor",
+    benchImportError: (file: string, err: string) => `Error en ${file}: ${err}`,
 
     modsReady: (n: number) => `Mods disponibles en caché (${n})`,
     missingFromPreset: (n: number) =>
@@ -274,6 +320,7 @@ export const STRINGS = {
   en: {
     navGames: "Games / Install",
     navDownloads: "Downloads & Cache",
+    navBenchmarks: "Benchmarks",
     navLogs: "Activity Log",
     cacheUpToDate: "Cache up to date",
     cacheUpdates: "Updates available",
@@ -380,6 +427,51 @@ export const STRINGS = {
     iniFpsCap: "FPS Cap (0 = off)",
     iniSave: "Save INI",
     iniSaved: "Saved",
+    iniSavedPresetsLabel: "Saved presets:",
+    iniSavedPresetsEmpty: "No saved presets yet.",
+    iniSavePresetPlaceholder: "Preset name (e.g. Cyberpunk FG)…",
+    iniSavePresetBtn: "+ Save preset",
+    iniApplyPresetTip: "Apply and save this preset in 1 click",
+    iniRenamePresetTip: "Rename preset",
+    iniDeletePresetTip: "Delete preset",
+    iniRenameConfirm: "OK",
+    iniRenameCancel: "Cancel",
+
+    dllSelectorTitle: "Upscaler DLL Version Selector (A/B Testing)",
+    dllSelectorSubtitle:
+      "Store multiple local DLL versions and pick which one to inject for this game without overwriting the global cache.",
+    dllDefaultGlobal: "Default (global cache)",
+    dllAddVersionBtn: "+ Add .dll",
+    dllLabelPrompt: "Version label (e.g. 3.7.20):",
+    dllPickTitle: (dllName: string) => `Select a ${dllName} file`,
+    dllDeleteTip: "Delete this version from local vault",
+    dllAppliedBadge: "A/B active",
+    dllInjectedNotice: (name: string) => `✓ ${name} applied for this game`,
+
+    conflictWarningTitle: "Potential hook conflict detected (non-blocking warning)",
+    conflictWarningBody: (core: string, mods: string) =>
+      `You are combining ${core} with Frame Generation / hook plugins (${mods}). Some custom builds or forks already ship built-in patches and may duplicate hooks (crashes or black screen). You can still install or uncheck redundant plugins.`,
+
+    benchTitle: "Benchmark Comparator (CSV / JSON)",
+    benchSubtitle:
+      "Import MangoHud, CapFrameX, or MSI Afterburner captures to compare Avg FPS, 1% lows, 0.1% lows, and frametime side by side.",
+    benchImportBtn: "+ Import CSV / JSON",
+    benchClearAll: "Clear all",
+    benchEmptyTitle: "Import 2 or more benchmark captures to compare side by side",
+    benchEmptySub:
+      "Supports MangoHud / MSI Afterburner CSV and CapFrameX JSON (as well as generic FPS/frametime CSV & JSON files).",
+    benchAvgFps: "Avg FPS",
+    benchLow1: "1% Lows",
+    benchLow01: "0.1% Lows",
+    benchFrametime: "Avg Frametime",
+    benchSamples: (n: number) => `${n.toLocaleString()} samples`,
+    benchBaseline: "Baseline",
+    benchSetBaseline: "Set baseline",
+    benchRenameTip: "Rename run",
+    benchRemoveTip: "Remove run",
+    benchMetricCol: "Metric",
+    benchBestBadge: "Best",
+    benchImportError: (file: string, err: string) => `Error in ${file}: ${err}`,
 
     modsReady: (n: number) => `Mods ready in cache (${n})`,
     missingFromPreset: (n: number) =>

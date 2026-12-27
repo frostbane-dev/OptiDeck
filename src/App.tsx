@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { BenchmarksView } from "./components/BenchmarksView";
 import { DownloadsView } from "./components/DownloadsView";
 import { GamesView } from "./components/GamesView";
 import {
+  ChartIcon,
   DownloadIcon,
   FolderIcon,
   GamepadIcon,
@@ -15,22 +17,29 @@ import { WelcomeModal } from "./components/WelcomeModal";
 import { STRINGS, type Lang } from "./i18n";
 import {
   addCustomMod,
+  applyGameDllOverride,
   checkCacheStatus,
   cleanupCache,
   clearCustomOptiScalerDll,
   deleteCachedComponent,
+  deleteDllVersion,
+  deleteIniPreset,
   exportCustomMods,
   exportPortablePack,
   extractExeIconDataUrl,
   getAppSettings,
   getCatalogView,
+  getGameDllOverrides,
   getGameStatus,
   getLaunchOptions,
   importCustomMods,
   importCustomOptiScalerDll,
+  importDllVersion,
   importLocalModsFolder,
   installToGame,
   launchGameExe,
+  listDllVersions,
+  listIniPresets,
   openExternalUrl,
   openFolderInExplorer,
   pickDllFile,
@@ -41,6 +50,8 @@ import {
   readImageDataUrl,
   readOptiScalerIni,
   removeCustomMod,
+  renameIniPreset,
+  saveIniPreset,
   saveJsonFile,
   setAppLanguage,
   setCacheDirectory,
@@ -52,19 +63,23 @@ import {
   writeOptiScalerIni,
 } from "./lib/tauri";
 import type {
+  BenchmarkRun,
   CacheDownloadProgress,
   CacheStatus,
   CatalogViewPayload,
   CustomModInput,
   GameStatus,
+  IniPreset,
   LaunchOptionsPayload,
   LogLine,
   QuickIniConfig,
   RecentGame,
+  StoredDllVersion,
   UpdateAllGamesSummary,
+  UpscalerDllKind,
 } from "./types/catalog";
 
-type Tab = "games" | "downloads" | "logs";
+type Tab = "games" | "downloads" | "benchmarks" | "logs";
 type Busy =
   | "install"
   | "uninstall"
@@ -92,6 +107,26 @@ const RECENT_STORAGE_KEY = "optideck_recent_games_v1";
 const LEGACY_RECENT_STORAGE_KEY = "optimanager_recent_games_v1";
 const WELCOME_DISMISSED_KEY = "optideck_welcome_dismissed_v1";
 const LEGACY_WELCOME_DISMISSED_KEY = "optimanager_welcome_dismissed_v1";
+const BENCHMARKS_STORAGE_KEY = "optideck_benchmarks_v1";
+
+function loadBenchmarks(): BenchmarkRun[] {
+  try {
+    const raw = localStorage.getItem(BENCHMARKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBenchmarks(runs: BenchmarkRun[]) {
+  try {
+    localStorage.setItem(BENCHMARKS_STORAGE_KEY, JSON.stringify(runs));
+  } catch {
+    /* ignore quota errors */
+  }
+}
 
 const now = () => new Date().toLocaleTimeString("es-ES", { hour12: false });
 
@@ -187,6 +222,11 @@ export default function App() {
 
   const [iniConfig, setIniConfig] = useState<QuickIniConfig | null>(null);
   const [iniSaved, setIniSaved] = useState(false);
+  const [iniPresets, setIniPresets] = useState<IniPreset[]>([]);
+  const [dllVersions, setDllVersions] = useState<StoredDllVersion[]>([]);
+  const [gameDllOverrides, setGameDllOverrides] = useState<Record<string, string>>({});
+  const [dllNotice, setDllNotice] = useState<string | null>(null);
+  const [benchmarkRuns, setBenchmarkRuns] = useState<BenchmarkRun[]>(loadBenchmarks);
 
   const [busy, setBusy] = useState<Busy>(null);
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
@@ -316,6 +356,15 @@ export default function App() {
           setIniConfig(null);
         }
 
+        // Cargar overrides de DLLs A/B de este juego
+        try {
+          setGameDllOverrides(
+            await getGameDllOverrides(status.report.target_install_dir)
+          );
+        } catch {
+          setGameDllOverrides({});
+        }
+
         // Extraer icono del .exe en segundo plano sin bloquear
         const iconUrl = await extractExeIconDataUrl(
           status.report.primary_exe.exe_path
@@ -356,6 +405,8 @@ export default function App() {
         setOptiScalerChannelState(s.optiscaler_channel ?? null);
       })
       .catch(() => {});
+    void listIniPresets().then(setIniPresets).catch(() => {});
+    void listDllVersions().then(setDllVersions).catch(() => {});
     void refreshCatalog().then((view) => {
       if (!view || hasManualSelectionRef.current) return;
       const hasAnyCached = view.cache.components.some((c) => c.is_file_present);
@@ -496,6 +547,126 @@ export default function App() {
     } catch (e) {
       pushLog("error", String(e));
     }
+  };
+
+  const handleSaveIniPreset = async (name: string, cfg: QuickIniConfig) => {
+    const updated = await saveIniPreset(name, cfg);
+    setIniPresets(updated);
+  };
+
+  const handleRenameIniPreset = async (id: string, newName: string) => {
+    const updated = await renameIniPreset(id, newName);
+    setIniPresets(updated);
+  };
+
+  const handleDeleteIniPreset = async (id: string) => {
+    try {
+      const updated = await deleteIniPreset(id);
+      setIniPresets(updated);
+    } catch (e) {
+      pushLog("error", String(e));
+    }
+  };
+
+  const handleImportDllVersion = async (
+    kind: UpscalerDllKind,
+    label: string
+  ) => {
+    const dllName =
+      kind === "fsr"
+        ? "amd_fidelityfx_upscaler_dx12.dll"
+        : kind === "dlss"
+          ? "nvngx_dlss.dll"
+          : "libxess.dll";
+    const picked = await pickDllFile(t.dllPickTitle(dllName));
+    if (!picked) return;
+    setBusy("import");
+    try {
+      const added = await importDllVersion(kind, label, picked);
+      setDllVersions((prev) => [...prev, added]);
+      if (game) {
+        const nextOverrides = await applyGameDllOverride(
+          game.report.target_install_dir,
+          kind,
+          added.id
+        );
+        setGameDllOverrides(nextOverrides);
+        setDllNotice(t.dllInjectedNotice(added.label));
+        setTimeout(() => setDllNotice(null), 3500);
+      }
+    } catch (e) {
+      pushLog("error", String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeleteDllVersion = async (versionId: string) => {
+    setBusy("cache");
+    try {
+      await deleteDllVersion(versionId);
+      setDllVersions((prev) => prev.filter((v) => v.id !== versionId));
+      if (game) {
+        setGameDllOverrides(
+          await getGameDllOverrides(game.report.target_install_dir)
+        );
+      }
+    } catch (e) {
+      pushLog("error", String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSelectGameDllOverride = async (
+    kind: UpscalerDllKind,
+    versionId: string | null
+  ) => {
+    if (!game) return;
+    try {
+      const next = await applyGameDllOverride(
+        game.report.target_install_dir,
+        kind,
+        versionId
+      );
+      setGameDllOverrides(next);
+      const found = dllVersions.find((v) => v.id === versionId);
+      setDllNotice(
+        found ? t.dllInjectedNotice(found.label) : t.dllDefaultGlobal
+      );
+      setTimeout(() => setDllNotice(null), 3000);
+    } catch (e) {
+      pushLog("error", String(e));
+    }
+  };
+
+  const handleAddBenchmarkRuns = (newRuns: BenchmarkRun[]) => {
+    setBenchmarkRuns((prev) => {
+      const next = [...prev, ...newRuns];
+      saveBenchmarks(next);
+      return next;
+    });
+  };
+
+  const handleRenameBenchmarkRun = (id: string, label: string) => {
+    setBenchmarkRuns((prev) => {
+      const next = prev.map((r) => (r.id === id ? { ...r, label } : r));
+      saveBenchmarks(next);
+      return next;
+    });
+  };
+
+  const handleRemoveBenchmarkRun = (id: string) => {
+    setBenchmarkRuns((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      saveBenchmarks(next);
+      return next;
+    });
+  };
+
+  const handleClearBenchmarks = () => {
+    setBenchmarkRuns([]);
+    saveBenchmarks([]);
   };
 
   const handleToggleDownloadId = (id: string) => {
@@ -993,6 +1164,26 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setTab("benchmarks")}
+            className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-[15px] font-medium transition ${
+              tab === "benchmarks"
+                ? "bg-purple-500/15 text-purple-300 border border-purple-500/35"
+                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 border border-transparent"
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <ChartIcon className="w-5 h-5 shrink-0" />
+              {t.navBenchmarks}
+            </span>
+            {benchmarkRuns.length > 0 && (
+              <span className="rounded-full bg-purple-500/20 px-2.5 py-0.5 font-mono text-xs font-semibold text-purple-300">
+                {benchmarkRuns.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTab("logs")}
             className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-[15px] font-medium transition ${
               tab === "logs"
@@ -1043,7 +1234,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-mono text-zinc-600">v1.0.0</span>
+            <span className="text-[11px] font-mono text-zinc-600">v1.1.0</span>
             <button
               type="button"
               title={t.helpGuideTip}
@@ -1074,8 +1265,13 @@ export default function App() {
             dragOver={dragOver}
             busy={busy}
             hasCustomOptiDll={hasCustomOptiDll}
+            optiScalerChannel={optiScalerChannel}
             iniConfig={iniConfig}
             iniSaved={iniSaved}
+            iniPresets={iniPresets}
+            dllVersions={dllVersions}
+            gameDllOverrides={gameDllOverrides}
+            dllNotice={dllNotice}
             updateAllSummary={updateAllSummary}
             onUpdateAllGames={() => void handleUpdateAllGames()}
             onDismissUpdateAllSummary={() => setUpdateAllSummary(null)}
@@ -1093,6 +1289,23 @@ export default function App() {
             onCopyLaunch={() => void handleCopyLaunch()}
             onGoToDownloads={() => setTab("downloads")}
             onSaveIni={(cfg) => void handleSaveIni(cfg)}
+            onSaveIniPreset={handleSaveIniPreset}
+            onRenameIniPreset={handleRenameIniPreset}
+            onDeleteIniPreset={handleDeleteIniPreset}
+            onImportDllVersion={handleImportDllVersion}
+            onDeleteDllVersion={handleDeleteDllVersion}
+            onSelectGameDllOverride={handleSelectGameDllOverride}
+          />
+        )}
+
+        {tab === "benchmarks" && (
+          <BenchmarksView
+            lang={lang}
+            runs={benchmarkRuns}
+            onAddRuns={handleAddBenchmarkRuns}
+            onRenameRun={handleRenameBenchmarkRun}
+            onRemoveRun={handleRemoveBenchmarkRun}
+            onClearAll={handleClearBenchmarks}
           />
         )}
 

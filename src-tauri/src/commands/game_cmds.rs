@@ -1,4 +1,5 @@
 use crate::commands::catalog_cmds::AppState;
+use crate::commands::extras_cmds::resolve_game_dll_overrides;
 use crate::commands::log::{emit_log, emit_log_i18n};
 use crate::core::downloader::CacheManifest;
 use crate::core::installer::{
@@ -403,6 +404,39 @@ pub async fn install_to_game(
                 component_id: Some("optiscaler".to_string()),
                 component_version: Some(core_version.clone()),
             });
+
+            // Aplicar overrides de versiones de DLLs de upscalers elegidas para este juego (pruebas A/B)
+            let dll_overrides = resolve_game_dll_overrides(&paths, &target_dir);
+            for (rel_target, vault_path) in dll_overrides {
+                let target_key = rel_target
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase();
+                if let Some(existing) = files.iter_mut().find(|f| {
+                    f.relative_target_path
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .to_ascii_lowercase()
+                        == target_key
+                }) {
+                    existing.payload = BundleFilePayload::FilePath {
+                        source_path: vault_path,
+                    };
+                } else {
+                    files.push(BundleFileSpec {
+                        relative_target_path: rel_target.clone(),
+                        payload: BundleFilePayload::FilePath {
+                            source_path: vault_path,
+                        },
+                        component_id: Some("dll-vault".to_string()),
+                        component_version: Some("override".to_string()),
+                    });
+                }
+                log(
+                    "info",
+                    format!("Usando DLL A/B local para {}", rel_target.display()),
+                );
+            }
 
             log(
                 "info",

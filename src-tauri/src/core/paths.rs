@@ -67,6 +67,10 @@ pub struct AppPaths {
     pub sources_file: PathBuf,
     pub custom_mods_file: PathBuf,
     pub settings_file: PathBuf,
+    pub ini_presets_file: PathBuf,
+    pub dll_vault_dir: PathBuf,
+    pub dll_vault_index_file: PathBuf,
+    pub game_dll_overrides_file: PathBuf,
     pub packages_cache_dir: PathBuf,
     pub cache_manifest_file: PathBuf,
 }
@@ -228,6 +232,10 @@ impl AppPaths {
         let sources_file = config_dir.join("sources.json");
         let custom_mods_file = config_dir.join("custom_mods.json");
         let settings_file = config_dir.join("settings.json");
+        let ini_presets_file = config_dir.join("ini_presets.json");
+        let dll_vault_dir = cache_dir.join("dll_vault");
+        let dll_vault_index_file = config_dir.join("dll_vault.json");
+        let game_dll_overrides_file = config_dir.join("game_dll_overrides.json");
         let packages_cache_dir = cache_dir.join("packages");
         let cache_manifest_file = cache_dir.join("cache_manifest.json");
 
@@ -237,6 +245,10 @@ impl AppPaths {
             sources_file,
             custom_mods_file,
             settings_file,
+            ini_presets_file,
+            dll_vault_dir,
+            dll_vault_index_file,
+            game_dll_overrides_file,
             packages_cache_dir,
             cache_manifest_file,
         }

@@ -11,6 +11,10 @@ use commands::catalog_cmds::{
     add_custom_mod, export_custom_mods, get_catalog_view, import_custom_mods, remove_custom_mod,
     set_custom_sources_file, sync_component, sync_preset, update_component_repo, AppState,
 };
+use commands::extras_cmds::{
+    apply_game_dll_override, delete_dll_version, delete_ini_preset, get_game_dll_overrides,
+    import_dll_version, list_dll_versions, list_ini_presets, rename_ini_preset, save_ini_preset,
+};
 use commands::game_cmds::{
     export_portable_pack, extract_exe_icon_data_url, generate_profile_config,
     get_available_profiles, get_game_status, get_launch_options, install_game_bundle,
@@ -63,6 +67,15 @@ pub fn run() {
             launch_game_exe,
             read_optiscaler_ini,
             write_optiscaler_ini,
+            list_ini_presets,
+            save_ini_preset,
+            rename_ini_preset,
+            delete_ini_preset,
+            list_dll_versions,
+            import_dll_version,
+            delete_dll_version,
+            get_game_dll_overrides,
+            apply_game_dll_override,
             read_image_data_url,
             extract_exe_icon_data_url,
         ])

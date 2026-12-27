@@ -175,6 +175,38 @@ export interface QuickIniConfig {
   fps_cap: number;
 }
 
+export interface IniPreset {
+  id: string;
+  name: string;
+  config: QuickIniConfig;
+}
+
+export type UpscalerDllKind = "fsr" | "dlss" | "xess";
+
+export interface StoredDllVersion {
+  id: string;
+  kind: UpscalerDllKind;
+  dll_name: string;
+  label: string;
+  file_path: string;
+  size_bytes: number;
+  sha256: string;
+  added_at_unix_secs: number;
+}
+
+export interface BenchmarkRun {
+  id: string;
+  label: string;
+  fileName: string;
+  source: "MangoHud" | "CapFrameX" | "MSI Afterburner" | "CSV" | "JSON";
+  avgFps: number;
+  low1Fps: number;
+  low01Fps: number;
+  avgFrametimeMs: number;
+  samples: number;
+  importedAt: number;
+}
+
 export interface AppSettings {
   custom_cache_dir: string | null;
   language: "es" | "en";

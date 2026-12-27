@@ -2,6 +2,14 @@
 
 All notable changes to **OptiDeck** are documented in this file.
 
+## [1.1.0] - 2026-12-27
+
+### Added
+- **Saveable `OptiScaler.ini` presets:** Save, rename, delete, and apply reusable INI profiles across games in 1 click.
+- **Per-game upscaler DLL version selector:** Store multiple local versions of FSR (`amd_fidelityfx_upscaler_dx12.dll`), DLSS (`nvngx_dlss.dll`), and XeSS (`libxess.dll`) for instant A/B testing without overwriting the global cache.
+- **Conflicting mods warning:** Non-blocking pre-install alert when combining custom OptiScaler forks/DLLs with Frame Generation or hook-sensitive plugins (OptiPatcher, MFG Unlocker, NoExcuse-FG, etc.).
+- **Benchmark comparator (CSV / JSON):** Lightweight tab to import MangoHud, CapFrameX, or MSI Afterburner captures and compare Avg FPS, 1% lows, 0.1% lows, and frametime side by side.
+
 ## [1.0.0] - 2026-12-26
 
 ### Added
