@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.0-06b6d4?style=flat-square&labelColor=11151d" alt="Version v1.0.0" />
+  <img src="https://img.shields.io/badge/Version-v1.1.0-06b6d4?style=flat-square&labelColor=11151d" alt="Version v1.1.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-1e293b?style=flat-square&labelColor=11151d" alt="Windows and Linux" />
   <img src="https://img.shields.io/badge/Built%20with-Tauri%20v2%20%2B%20Rust-8b5cf6?style=flat-square&labelColor=11151d" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square&labelColor=11151d" alt="MIT License" />
@@ -49,6 +49,7 @@ Descarga el instalador para tu sistema desde la pestaña **[Releases](https://gi
 
 - **Windows (x64):** instalador `.msi`, `-setup.exe` (NSIS) o ejecutable portable `optideck.exe`.
 - **Linux / SteamOS (x64):** `.AppImage` (`chmod +x OptiDeck*.AppImage`) o paquete `.deb` (`sudo apt install ./OptiDeck*.deb`).
+- **Verificación de integridad:** cada Release incluye su archivo `SHA256SUMS.txt` con los hashes SHA-256 de todos los instaladores y ejecutables.
 
 ---
 

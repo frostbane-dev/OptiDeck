@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.0-06b6d4?style=flat-square&labelColor=11151d" alt="Version v1.0.0" />
+  <img src="https://img.shields.io/badge/Version-v1.1.0-06b6d4?style=flat-square&labelColor=11151d" alt="Version v1.1.0" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-1e293b?style=flat-square&labelColor=11151d" alt="Windows and Linux" />
   <img src="https://img.shields.io/badge/Built%20with-Tauri%20v2%20%2B%20Rust-8b5cf6?style=flat-square&labelColor=11151d" alt="Tauri v2 + Rust" />
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square&labelColor=11151d" alt="MIT License" />
@@ -49,6 +49,7 @@ Download the package for your platform from **[Releases](https://github.com/fros
 
 - **Windows (x64):** `.msi` installer, `-setup.exe` (NSIS), or standalone `optideck.exe`.
 - **Linux / SteamOS (x64):** `.AppImage` (`chmod +x OptiDeck*.AppImage`) or `.deb` package (`sudo apt install ./OptiDeck*.deb`).
+- **Checksum verification:** Every Release includes a `SHA256SUMS.txt` file with the SHA-256 hashes of all installers and executables.
 
 ---
 
