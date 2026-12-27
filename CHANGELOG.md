@@ -2,6 +2,11 @@
 
 All notable changes to **OptiDeck** are documented in this file.
 
+## [1.1.1] - 2026-12-27
+
+### Added
+- **Manual per-game executable (`.exe`) selector:** Added a `Change .exe...` / `Cambiar .exe...` button in each game's configuration view to manually pick the main `.exe` inside the game folder (persisted in the Rust backend across restarts) while keeping the DLL installation directory clearly displayed.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added

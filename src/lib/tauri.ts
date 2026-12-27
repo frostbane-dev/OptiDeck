@@ -103,6 +103,11 @@ export const importLocalModsFolder = (folderPath: string) =>
 export const getGameStatus = (gameRoot: string) =>
   invoke<GameStatus>("get_game_status", { gameRoot });
 
+export const setGameExeOverride = (
+  gameRoot: string,
+  exePath: string | null
+) => invoke<string | null>("set_game_exe_override", { gameRoot, exePath });
+
 export const getLaunchOptions = (proxyDll: string) =>
   invoke<LaunchOptionsPayload>("get_launch_options", { proxyDll });
 
@@ -201,6 +206,20 @@ export async function pickDllFile(title?: string): Promise<string | null> {
     directory: false,
     title,
     filters: [{ name: "OptiScaler DLL", extensions: ["dll"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickExeFile(
+  title?: string,
+  defaultPath?: string
+): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title,
+    defaultPath,
+    filters: [{ name: "Executable", extensions: ["exe"] }],
   });
   return typeof selected === "string" ? selected : null;
 }

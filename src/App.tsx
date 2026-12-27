@@ -43,6 +43,7 @@ import {
   openExternalUrl,
   openFolderInExplorer,
   pickDllFile,
+  pickExeFile,
   pickFolder,
   pickGameFolder,
   pickImageFile,
@@ -55,6 +56,7 @@ import {
   saveJsonFile,
   setAppLanguage,
   setCacheDirectory,
+  setGameExeOverride,
   setGithubToken,
   setOptiScalerChannel,
   uninstallFromGame,
@@ -1002,6 +1004,20 @@ export default function App() {
     if (p) await loadGame(p);
   };
 
+  const handleChangeExe = async () => {
+    if (!game) return;
+    const chosen = await pickExeFile(t.pickExeTitle, game.report.game_root);
+    if (!chosen) return;
+    setBusy("scan");
+    try {
+      await setGameExeOverride(game.report.game_root, chosen);
+      await loadGame(game.report.game_root);
+    } catch (e) {
+      pushLog("error", String(e));
+      setBusy(null);
+    }
+  };
+
   const handleApplyPreset = (id: string) => {
     setPresetId(id);
     const found = catalogView?.catalog.presets.find((p) => p.id === id);
@@ -1234,7 +1250,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-mono text-zinc-600">v1.1.0</span>
+            <span className="text-[11px] font-mono text-zinc-600">v1.1.1</span>
             <button
               type="button"
               title={t.helpGuideTip}
@@ -1276,6 +1292,7 @@ export default function App() {
             onUpdateAllGames={() => void handleUpdateAllGames()}
             onDismissUpdateAllSummary={() => setUpdateAllSummary(null)}
             onPickGame={handlePickGame}
+            onChangeExe={() => void handleChangeExe()}
             onBackToGames={handleClearGame}
             onLoadRecent={(p) => void loadGame(p)}
             onRemoveRecent={handleRemoveRecent}

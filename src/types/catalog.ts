@@ -240,6 +240,7 @@ export interface GameStatus {
   };
   installed: InstalledSummary | null;
   all_proxies: string[];
+  custom_exe_selected?: boolean;
 }
 
 export interface LogLine {

@@ -112,6 +112,7 @@ export const STRINGS = {
     optiChannelTip: "Elige el canal/fuente de OptiScaler definido en sources.json (por defecto Official Nightly) o activa un OptiScaler.dll Custom Local, que siempre tiene prioridad.",
     optiChannelCustomOption: "Custom Local (OptiScaler.dll)",
     pickDllTitle: "Selecciona tu archivo OptiScaler.dll custom",
+    pickExeTitle: "Selecciona el ejecutable (.exe) principal del juego",
     pickGameFolderTitle: "Selecciona la carpeta del juego",
 
     gamesTitle: "Juegos / Instalar",
@@ -138,6 +139,10 @@ export const STRINGS = {
     gamesCount: (n: number) => (n === 1 ? "1 juego" : `${n} juegos`),
     configureGameTip: "Configurar OptiScaler",
     noSearchMatches: "Ningún juego coincide con tu búsqueda.",
+    changeExe: "Cambiar .exe...",
+    changeExeTip: "Elige manualmente otro ejecutable (.exe) dentro de la carpeta del juego para lanzarlo.",
+    customExeBadge: ".exe manual",
+    dllInstallFolderLabel: "Carpeta de DLLs:",
     changeGame: "Cambiar juego",
     statusClean: "Limpio",
     statusInstalled: (ver: string) => `OptiScaler ${ver} instalado`,
@@ -367,6 +372,7 @@ export const STRINGS = {
     optiChannelTip: "Choose the OptiScaler channel/source defined in sources.json (default: Official Nightly) or activate a local Custom OptiScaler.dll, which always takes priority.",
     optiChannelCustomOption: "Custom Local (OptiScaler.dll)",
     pickDllTitle: "Select your custom OptiScaler.dll file",
+    pickExeTitle: "Select the game's main executable (.exe)",
     pickGameFolderTitle: "Select game folder",
 
     gamesTitle: "Games / Install",
@@ -393,6 +399,10 @@ export const STRINGS = {
     gamesCount: (n: number) => (n === 1 ? "1 game" : `${n} games`),
     configureGameTip: "Configure OptiScaler",
     noSearchMatches: "No games match your search.",
+    changeExe: "Change .exe...",
+    changeExeTip: "Manually choose another executable (.exe) inside the game folder to launch.",
+    customExeBadge: "Custom .exe",
+    dllInstallFolderLabel: "DLL install folder:",
     changeGame: "Change game",
     statusClean: "Clean",
     statusInstalled: (ver: string) => `OptiScaler ${ver} installed`,
@@ -584,6 +594,14 @@ export function formatLogMessage(lang: Lang, line: LogLine): string {
         return lang === "en"
           ? `Game loaded: ${p.exe}`
           : `Juego cargado: ${p.exe}`;
+      case "game_exe_override_set":
+        return lang === "en"
+          ? `Main executable updated to ${p.exe}`
+          : `Ejecutable principal actualizado a ${p.exe}`;
+      case "game_exe_override_reset":
+        return lang === "en"
+          ? "Main executable reset to automatic detection"
+          : "Ejecutable principal restablecido a detección automática";
       case "cache_dir":
         return lang === "en"
           ? `Cache directory: ${p.path}`

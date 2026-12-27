@@ -71,6 +71,7 @@ pub struct AppPaths {
     pub dll_vault_dir: PathBuf,
     pub dll_vault_index_file: PathBuf,
     pub game_dll_overrides_file: PathBuf,
+    pub game_exe_overrides_file: PathBuf,
     pub packages_cache_dir: PathBuf,
     pub cache_manifest_file: PathBuf,
 }
@@ -236,6 +237,7 @@ impl AppPaths {
         let dll_vault_dir = cache_dir.join("dll_vault");
         let dll_vault_index_file = config_dir.join("dll_vault.json");
         let game_dll_overrides_file = config_dir.join("game_dll_overrides.json");
+        let game_exe_overrides_file = config_dir.join("game_exe_overrides.json");
         let packages_cache_dir = cache_dir.join("packages");
         let cache_manifest_file = cache_dir.join("cache_manifest.json");
 
@@ -249,6 +251,7 @@ impl AppPaths {
             dll_vault_dir,
             dll_vault_index_file,
             game_dll_overrides_file,
+            game_exe_overrides_file,
             packages_cache_dir,
             cache_manifest_file,
         }

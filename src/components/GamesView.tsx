@@ -50,6 +50,7 @@ interface GamesViewProps {
   onUpdateAllGames: () => void;
   onDismissUpdateAllSummary: () => void;
   onPickGame: () => void;
+  onChangeExe: () => void;
   onBackToGames: () => void;
   onLoadRecent: (path: string) => void;
   onRemoveRecent: (path: string) => void;
@@ -149,6 +150,7 @@ export function GamesView({
   onUpdateAllGames,
   onDismissUpdateAllSummary,
   onPickGame,
+  onChangeExe,
   onBackToGames,
   onLoadRecent,
   onRemoveRecent,
@@ -549,8 +551,19 @@ export function GamesView({
                     ⚙ {t.customOptiBadge}
                   </span>
                 )}
+                {game.custom_exe_selected && (
+                  <span className="rounded-full border border-purple-500/40 bg-purple-500/15 px-3 py-1 text-xs font-semibold text-purple-200">
+                    {t.customExeBadge}
+                  </span>
+                )}
               </div>
-              <p className="mt-1.5 truncate font-mono text-xs text-zinc-500">
+              <p
+                title={game.report.target_install_dir}
+                className="mt-1.5 truncate font-mono text-xs text-zinc-500"
+              >
+                <span className="font-sans text-zinc-400 mr-1.5">
+                  {t.dllInstallFolderLabel}
+                </span>
                 {game.report.target_install_dir}
               </p>
             </div>
@@ -563,6 +576,15 @@ export function GamesView({
                 className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
               >
                 ▶ {t.launchGame}
+              </button>
+              <button
+                type="button"
+                title={t.changeExeTip}
+                onClick={onChangeExe}
+                disabled={busy !== null}
+                className="rounded-xl border border-zinc-700 bg-[#0c0c0f] px-4 py-2.5 text-sm font-semibold text-zinc-200 hover:border-cyan-500/40 hover:text-cyan-300 transition disabled:opacity-50"
+              >
+                {t.changeExe}
               </button>
               <button
                 type="button"

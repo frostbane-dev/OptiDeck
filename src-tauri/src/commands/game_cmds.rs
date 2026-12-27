@@ -13,10 +13,12 @@ use crate::core::profiles::{
     format_wine_dll_overrides, generate_optiscaler_profile, list_available_profiles,
     GeneratedProfile, OptiProfileKind, ProfileDescriptor, ProfileRenderRequest,
 };
-use crate::core::scanner::{scan_game_directory, GameScanReport, PROXY_DLL_CANDIDATES};
+use crate::core::scanner::{
+    scan_game_directory, ExecutableCandidate, GameScanReport, PROXY_DLL_CANDIDATES,
+};
 use crate::core::sources::{ComponentCategory, ComponentSource, SourcesCatalog};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
@@ -37,6 +39,7 @@ pub struct GameStatus {
     pub report: GameScanReport,
     pub installed: Option<InstalledSummary>,
     pub all_proxies: Vec<String>,
+    pub custom_exe_selected: bool,
 }
 
 fn normalize_game_root(p: PathBuf) -> PathBuf {
@@ -45,6 +48,151 @@ fn normalize_game_root(p: PathBuf) -> PathBuf {
     } else {
         p
     }
+}
+
+fn normalize_game_root_key(game_root: &Path) -> String {
+    game_root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+fn load_game_exe_overrides_from(file: &Path) -> HashMap<String, PathBuf> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<HashMap<String, PathBuf>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_game_exe_overrides_to(file: &Path, map: &HashMap<String, PathBuf>) -> Result<(), String> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
+    std::fs::write(file, json.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn is_path_inside_root(candidate: &Path, root: &Path) -> bool {
+    if let (Ok(canon_cand), Ok(canon_root)) =
+        (std::fs::canonicalize(candidate), std::fs::canonicalize(root))
+    {
+        return canon_cand.starts_with(&canon_root);
+    }
+    let cand_norm = normalize_game_root_key(candidate);
+    let root_norm = normalize_game_root_key(root);
+    cand_norm == root_norm || cand_norm.starts_with(&format!("{root_norm}/"))
+}
+
+fn set_game_exe_override_in(
+    overrides_file: &Path,
+    game_root: &Path,
+    exe_path: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let root = normalize_game_root(game_root.to_path_buf());
+    let key = normalize_game_root_key(&root);
+    let mut map = load_game_exe_overrides_from(overrides_file);
+
+    match exe_path {
+        Some(exe) => {
+            if !exe.is_file() {
+                return Err(format!(
+                    "No se encontró el ejecutable seleccionado: '{}'.",
+                    exe.display()
+                ));
+            }
+            let is_exe = exe
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("exe"))
+                .unwrap_or(false);
+            if !is_exe {
+                return Err("El archivo seleccionado debe ser un ejecutable (.exe).".to_string());
+            }
+            if !is_path_inside_root(exe, &root) {
+                return Err(
+                    "El ejecutable elegido debe estar dentro de la carpeta del juego.".to_string(),
+                );
+            }
+            let chosen = exe.to_path_buf();
+            map.insert(key, chosen.clone());
+            save_game_exe_overrides_to(overrides_file, &map)?;
+            Ok(Some(chosen))
+        }
+        None => {
+            map.remove(&key);
+            save_game_exe_overrides_to(overrides_file, &map)?;
+            Ok(None)
+        }
+    }
+}
+
+fn apply_exe_override_to_report(report: &mut GameScanReport, overrides_file: &Path) -> bool {
+    let key = normalize_game_root_key(&report.game_root);
+    let map = load_game_exe_overrides_from(overrides_file);
+    let Some(override_path) = map.get(&key) else {
+        return false;
+    };
+    if !override_path.is_file() || !is_path_inside_root(override_path, &report.game_root) {
+        return false;
+    }
+    let Some(file_name) = override_path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let exe_dir = override_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| report.game_root.clone());
+    let size_bytes = std::fs::metadata(override_path).map(|m| m.len()).unwrap_or(0);
+
+    report.primary_exe = ExecutableCandidate {
+        exe_path: override_path.clone(),
+        exe_dir,
+        file_name: file_name.to_string(),
+        size_bytes,
+        is_unreal_win64: report.primary_exe.is_unreal_win64,
+        score: report.primary_exe.score,
+    };
+    true
+}
+
+#[tauri::command]
+pub fn set_game_exe_override(
+    app: AppHandle,
+    game_root: PathBuf,
+    exe_path: Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let paths = AppPaths::resolve().map_err(|e| e.to_string())?;
+    let saved = set_game_exe_override_in(
+        &paths.game_exe_overrides_file,
+        &game_root,
+        exe_path.as_deref(),
+    )?;
+    match &saved {
+        Some(path) => {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string());
+            emit_log_i18n(
+                &app,
+                "success",
+                "game_exe_override_set",
+                serde_json::json!({ "exe": name }),
+                format!("Ejecutable principal actualizado a {name}"),
+            );
+        }
+        None => {
+            emit_log_i18n(
+                &app,
+                "info",
+                "game_exe_override_reset",
+                serde_json::json!({}),
+                "Ejecutable principal restablecido a detección automática",
+            );
+        }
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -91,7 +239,10 @@ pub fn get_launch_options(proxy_dll: String) -> LaunchOptionsPayload {
 pub async fn get_game_status(game_root: PathBuf) -> Result<GameStatus, String> {
     tokio::task::spawn_blocking(move || {
         let root = normalize_game_root(game_root);
-        let report = scan_game_directory(&root).map_err(|e| e.to_string())?;
+        let mut report = scan_game_directory(&root).map_err(|e| e.to_string())?;
+        let custom_exe_selected = AppPaths::resolve()
+            .map(|p| apply_exe_override_to_report(&mut report, &p.game_exe_overrides_file))
+            .unwrap_or(false);
         let installed = read_manifest(&report.target_install_dir)
             .ok()
             .flatten()
@@ -112,6 +263,7 @@ pub async fn get_game_status(game_root: PathBuf) -> Result<GameStatus, String> {
             report,
             installed,
             all_proxies: PROXY_DLL_CANDIDATES.iter().map(|s| s.to_string()).collect(),
+            custom_exe_selected,
         })
     })
     .await
@@ -2152,5 +2304,55 @@ MyCustomFlag=keep_me\n";
         assert!(reparsed.hdr_enabled);
         assert_eq!(reparsed.shortcut_key, "0x7B");
         assert_eq!(reparsed.fps_cap, 120);
+    }
+
+    #[test]
+    fn game_exe_override_persists_and_preserves_dll_install_dir() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("optideck_exe_override_{nanos}"));
+        let game_dir = root.join("MyGame");
+        let bin_dir = game_dir.join("Binaries").join("Win64");
+        let other_dir = root.join("OtherGame");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        let auto_exe = bin_dir.join("vodka.exe");
+        let launcher_exe = game_dir.join("LAUNCHER.exe");
+        let outside_exe = other_dir.join("Outside.exe");
+        std::fs::write(&auto_exe, vec![0u8; 4096]).unwrap();
+        std::fs::write(&launcher_exe, vec![0u8; 1024]).unwrap();
+        std::fs::write(&outside_exe, vec![0u8; 1024]).unwrap();
+
+        let overrides_file = root.join("game_exe_overrides.json");
+
+        // Reject exe outside game_root
+        assert!(set_game_exe_override_in(&overrides_file, &game_dir, Some(&outside_exe)).is_err());
+
+        // Save valid override inside game_root
+        let saved = set_game_exe_override_in(&overrides_file, &game_dir, Some(&launcher_exe))
+            .expect("override should persist");
+        assert_eq!(saved.as_deref(), Some(launcher_exe.as_path()));
+
+        // Apply to scan report: primary_exe updates to LAUNCHER.exe, target_install_dir stays Binaries/Win64
+        let mut report = scan_game_directory(&game_dir).unwrap();
+        let original_target_dir = report.target_install_dir.clone();
+        assert_eq!(report.primary_exe.file_name, "vodka.exe");
+
+        let applied = apply_exe_override_to_report(&mut report, &overrides_file);
+        assert!(applied);
+        assert_eq!(report.primary_exe.file_name, "LAUNCHER.exe");
+        assert_eq!(report.primary_exe.exe_path, launcher_exe);
+        assert_eq!(report.target_install_dir, original_target_dir);
+
+        // Reset override
+        set_game_exe_override_in(&overrides_file, &game_dir, None).unwrap();
+        let mut fresh_report = scan_game_directory(&game_dir).unwrap();
+        assert!(!apply_exe_override_to_report(&mut fresh_report, &overrides_file));
+        assert_eq!(fresh_report.primary_exe.file_name, "vodka.exe");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
