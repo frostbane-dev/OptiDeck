@@ -94,6 +94,15 @@ export const STRINGS = {
         : `Hay ${n} actualizaciones disponibles en la caché`,
     updatesBannerAction: "Ir a Descargas →",
 
+    appUpdateAvailable: (ver: string) =>
+      `Nueva versión de OptiDeck disponible: v${ver}`,
+    appUpdateNowBtn: "Actualizar ahora",
+    appUpdateDownloading: (pct: number | null) =>
+      pct !== null ? `Descargando… ${pct}%` : "Descargando…",
+    appUpdateInstalling: "Instalando y reiniciando…",
+    appUpdateDismissTip: "Descartar aviso",
+    appUpdateError: (err: string) => `Error al actualizar: ${err}`,
+
     rateLimitBanner: (mins: number) =>
       `Límite de consultas de GitHub alcanzado (60/h). Espera ~${mins} min (aprox. 1 hora máx.) o añade un GitHub Token en Ajustes.`,
     githubTokenBtn: "GitHub Token",
@@ -393,6 +402,15 @@ export const STRINGS = {
         ? "1 mod update is available in cache"
         : `${n} mod updates are available in cache`,
     updatesBannerAction: "Go to Downloads →",
+
+    appUpdateAvailable: (ver: string) =>
+      `New OptiDeck version available: v${ver}`,
+    appUpdateNowBtn: "Update now",
+    appUpdateDownloading: (pct: number | null) =>
+      pct !== null ? `Downloading… ${pct}%` : "Downloading…",
+    appUpdateInstalling: "Installing & restarting…",
+    appUpdateDismissTip: "Dismiss notice",
+    appUpdateError: (err: string) => `Update failed: ${err}`,
 
     rateLimitBanner: (mins: number) =>
       `GitHub API rate limit reached (60/hr). Wait ~${mins} min (up to ~1 hour) or add a GitHub Token in Settings.`,

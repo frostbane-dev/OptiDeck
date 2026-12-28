@@ -18,6 +18,8 @@ tauri-build = { version = "2", features = [] }
 # Tauri v2 Core & Plugins
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
 
 # Async Runtime & HTTP Client (rustls-tls ensures zero OpenSSL build friction on Windows & Linux)
 tokio = { version = "1", features = ["full"] }

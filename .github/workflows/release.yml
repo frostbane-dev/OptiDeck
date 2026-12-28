@@ -65,10 +65,28 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      - name: Detect updater signing key
+        id: updater
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "extra_args=" >> "$GITHUB_OUTPUT"
+          else
+            echo "TAURI_SIGNING_PRIVATE_KEY is not set; skipping updater signing so the release still succeeds."
+            printf '{"bundle":{"createUpdaterArtifacts":false}}\n' > src-tauri/tauri.no-updater.conf.json
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "extra_args=--config src-tauri/tauri.no-updater.conf.json" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and publish release bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
         with:
@@ -82,7 +100,8 @@ jobs:
             - **Linux / SteamOS (x64):** `.AppImage` (`chmod +x OptiDeck*.AppImage`) or `.deb` (`sudo apt install ./OptiDeck*.deb`).
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          includeUpdaterJson: ${{ steps.updater.outputs.enabled == 'true' }}
+          args: ${{ matrix.args }} ${{ steps.updater.outputs.extra_args }}
 
       - name: Upload standalone Windows executable (.exe)
         if: matrix.platform == 'windows-latest'

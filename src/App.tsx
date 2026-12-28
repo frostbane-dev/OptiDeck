@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { Update } from "@tauri-apps/plugin-updater";
+import { AppUpdateBanner } from "./components/AppUpdateBanner";
 import { BenchmarksView } from "./components/BenchmarksView";
 import { DownloadsView } from "./components/DownloadsView";
 import { GamesView } from "./components/GamesView";
@@ -265,6 +267,7 @@ export default function App() {
     useState<CacheDownloadProgress | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [appUpdate, setAppUpdate] = useState<Update | null>(null);
   const [logModalTarget, setLogModalTarget] = useState<{
     title: string;
     targetDir: string;
@@ -509,6 +512,24 @@ export default function App() {
       void unlistenDrop.then((f) => f());
     };
   }, [pushLog, refreshCatalog, refreshCacheStatus, loadGame]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { check } = await import("@tauri-apps/plugin-updater");
+        const update = await check();
+        if (!cancelled && update) {
+          setAppUpdate(update);
+        }
+      } catch {
+        // Silencioso si no hay internet, si no hay clave configurada o fuera de Tauri
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const effectiveProxy = game?.installed?.proxy_dll ?? proxy;
   useEffect(() => {
@@ -1380,8 +1401,17 @@ export default function App() {
       </aside>
 
       {/* Área principal */}
-      <main className="flex-1 min-w-0 h-full overflow-hidden bg-[#0c0c0f]">
-        {tab === "games" && (
+      <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#0c0c0f]">
+        {appUpdate && (
+          <AppUpdateBanner
+            lang={lang}
+            update={appUpdate}
+            onDismiss={() => setAppUpdate(null)}
+            onLog={(level, msg) => pushLog(level, msg)}
+          />
+        )}
+        <div className="flex-1 min-h-0 overflow-hidden">
+          {tab === "games" && (
           <GamesView
             lang={lang}
             game={game}
@@ -1488,9 +1518,10 @@ export default function App() {
           />
         )}
 
-        {tab === "logs" && (
-          <LogView lang={lang} logs={logs} onClear={() => setLogs([])} />
-        )}
+          {tab === "logs" && (
+            <LogView lang={lang} logs={logs} onClear={() => setLogs([])} />
+          )}
+        </div>
       </main>
 
       {scanModalOpen && (

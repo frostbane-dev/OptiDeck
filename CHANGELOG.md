@@ -8,6 +8,7 @@ All notable changes to **OptiDeck** are documented in this file.
 - **Svalen-style 2:3 vertical game cards:** Redesigned the main Games view into vertical 2:3 poster cards featuring glassmorphism, status badges, bottom gradient overlays with micro-info, and manual cover art replacement.
 
 ### Added
+- **Built-in Auto-Updater (`tauri-plugin-updater`):** Checks GitHub Releases (`latest.json`) silently in the background on startup and displays a subtle update banner with one-click download, install, and automatic restart.
 - **Automatic Library Scanner (`Scan Libraries`):** Automatically discovers installed games from Steam, Epic Games, Heroic, and Lutris across Windows and Linux, with automatic local Steam cover art detection and duplicate prevention.
 - **Integrated per-game `OptiScaler.log` viewer:** Built-in log modal per game with 2s auto-refresh, quick filters (`ERR`, `WARN`, `DLSS`, `FG`), live search, and one-click copy to clipboard.
 - **Benchmark Comparator (CSV / JSON):** Side-by-side benchmark comparison compatible with MangoHud, CapFrameX, and MSI Afterburner captures.
