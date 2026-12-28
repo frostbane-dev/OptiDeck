@@ -127,10 +127,35 @@ export interface RecentGame {
   path: string;
   exe_name: string;
   exe_path?: string;
+  display_name?: string;
+  source?: string;
+  target_install_dir?: string;
   last_opened: number;
   cover_data_url?: string | null;
   icon_data_url?: string | null;
   detected_anticheat?: string[];
+  installed_version?: string | null;
+  installed_preset?: string | null;
+  installed_proxy?: string | null;
+  installed_files_count?: number | null;
+  has_existing_opti?: boolean;
+}
+
+export interface DiscoveredGame {
+  name: string;
+  install_dir: string;
+  source: string;
+  app_id?: string | null;
+  cover_path?: string | null;
+}
+
+export interface OptiScalerLogPayload {
+  exists: boolean;
+  log_path: string;
+  content: string;
+  size_bytes: number;
+  modified_unix_secs?: number | null;
+  truncated: boolean;
 }
 
 export interface LaunchOptionsPayload {

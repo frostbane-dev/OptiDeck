@@ -19,8 +19,9 @@ use commands::game_cmds::{
     export_portable_pack, extract_exe_icon_data_url, generate_profile_config,
     get_available_profiles, get_game_status, get_launch_options, install_game_bundle,
     install_to_game, launch_game_exe, open_external_url, open_folder_in_explorer,
-    read_image_data_url, read_optiscaler_ini, scan_game, set_game_exe_override,
-    uninstall_from_game, uninstall_game_bundle, update_all_games, write_optiscaler_ini,
+    read_image_data_url, read_optiscaler_ini, read_optiscaler_log, scan_game,
+    scan_game_libraries, set_game_exe_override, uninstall_from_game, uninstall_game_bundle,
+    update_all_games, write_optiscaler_ini,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -79,6 +80,8 @@ pub fn run() {
             apply_game_dll_override,
             read_image_data_url,
             extract_exe_icon_data_url,
+            scan_game_libraries,
+            read_optiscaler_log,
         ])
         .run(tauri::generate_context!());
 

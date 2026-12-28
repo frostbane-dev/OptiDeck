@@ -6,11 +6,13 @@ import type {
   CacheStatus,
   CatalogViewPayload,
   CustomModInput,
+  DiscoveredGame,
   DownloadOutcome,
   GameStatus,
   ImportCustomModsPayload,
   IniPreset,
   LaunchOptionsPayload,
+  OptiScalerLogPayload,
   QuickIniConfig,
   StoredDllVersion,
   UpdateAllGamesSummary,
@@ -165,6 +167,12 @@ export const readImageDataUrl = (path: string) =>
 
 export const extractExeIconDataUrl = (exePath: string) =>
   invoke<string | null>("extract_exe_icon_data_url", { exePath });
+
+export const scanGameLibraries = () =>
+  invoke<DiscoveredGame[]>("scan_game_libraries");
+
+export const readOptiScalerLog = (targetDir: string) =>
+  invoke<OptiScalerLogPayload>("read_optiscaler_log", { targetDir });
 
 export const installToGame = (
   gameRoot: string,

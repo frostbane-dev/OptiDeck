@@ -8,13 +8,15 @@ use crate::core::installer::{
     BundleFilePayload, BundleFileSpec, InstallBundleRequest, InstallResult, InstalledComponentInfo,
     PortableExportResult, UninstallResult,
 };
+use crate::core::library_scanner::{scan_installed_libraries, DiscoveredGame};
 use crate::core::paths::{sanitize_path_segment, AppPaths};
 use crate::core::profiles::{
     format_wine_dll_overrides, generate_optiscaler_profile, list_available_profiles,
     GeneratedProfile, OptiProfileKind, ProfileDescriptor, ProfileRenderRequest,
 };
 use crate::core::scanner::{
-    scan_game_directory, ExecutableCandidate, GameScanReport, PROXY_DLL_CANDIDATES,
+    find_file_in_dir_case_insensitive, scan_game_directory, ExecutableCandidate, GameScanReport,
+    PROXY_DLL_CANDIDATES,
 };
 use crate::core::sources::{ComponentCategory, ComponentSource, SourcesCatalog};
 use serde::{Deserialize, Serialize};
@@ -2045,6 +2047,87 @@ pub async fn extract_exe_icon_data_url(exe_path: PathBuf) -> Option<String> {
         let _ = exe_path;
         None
     }
+}
+
+/// Escanea bibliotecas instaladas (Steam, Epic Games, Heroic, Lutris) en el sistema actual.
+#[tauri::command]
+pub async fn scan_game_libraries() -> Result<Vec<DiscoveredGame>, String> {
+    tokio::task::spawn_blocking(scan_installed_libraries)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct OptiScalerLogPayload {
+    pub exists: bool,
+    pub log_path: PathBuf,
+    pub content: String,
+    pub size_bytes: u64,
+    pub modified_unix_secs: Option<u64>,
+    pub truncated: bool,
+}
+
+/// Lee `OptiScaler.log` desde la carpeta del ejecutable (o resuelve la carpeta destino si se pasa `game_root`).
+#[tauri::command]
+pub async fn read_optiscaler_log(target_dir: PathBuf) -> Result<OptiScalerLogPayload, String> {
+    tokio::task::spawn_blocking(move || -> Result<OptiScalerLogPayload, String> {
+        let base = normalize_game_root(target_dir);
+        let mut resolved_dir = base.clone();
+
+        // 1. Buscar OptiScaler.log directamente en `base` (case-insensitive)
+        let mut found_log = find_file_in_dir_case_insensitive(&resolved_dir, "OptiScaler.log")
+            .ok()
+            .flatten();
+
+        // 2. Si no está en `base`, intentar resolver `target_install_dir` (ej. Binaries/Win64)
+        if found_log.is_none() {
+            if let Ok(scan) = scan_game_directory(&base) {
+                resolved_dir = scan.target_install_dir;
+                found_log = find_file_in_dir_case_insensitive(&resolved_dir, "OptiScaler.log")
+                    .ok()
+                    .flatten();
+            }
+        }
+
+        let Some(log_path) = found_log else {
+            return Ok(OptiScalerLogPayload {
+                exists: false,
+                log_path: resolved_dir.join("OptiScaler.log"),
+                content: String::new(),
+                size_bytes: 0,
+                modified_unix_secs: None,
+                truncated: false,
+            });
+        };
+
+        let meta = std::fs::metadata(&log_path).map_err(|e| e.to_string())?;
+        let size_bytes = meta.len();
+        let modified_unix_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+
+        const MAX_LOG_BYTES: usize = 2 * 1024 * 1024; // 2 MB tail cap to keep UI snappy
+        let raw_bytes = std::fs::read(&log_path).map_err(|e| e.to_string())?;
+        let (slice, truncated) = if raw_bytes.len() > MAX_LOG_BYTES {
+            (&raw_bytes[raw_bytes.len() - MAX_LOG_BYTES..], true)
+        } else {
+            (&raw_bytes[..], false)
+        };
+
+        let content = String::from_utf8_lossy(slice).into_owned();
+        Ok(OptiScalerLogPayload {
+            exists: true,
+            log_path,
+            content,
+            size_bytes,
+            modified_unix_secs,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn encode_base64(input: &[u8]) -> String {

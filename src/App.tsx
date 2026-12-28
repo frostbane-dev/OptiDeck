@@ -13,6 +13,8 @@ import {
   TerminalIcon,
 } from "./components/Icons";
 import { LogView } from "./components/LogView";
+import { OptiScalerLogModal } from "./components/OptiScalerLogModal";
+import { ScanLibrariesModal } from "./components/ScanLibrariesModal";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { STRINGS, type Lang } from "./i18n";
 import {
@@ -70,6 +72,7 @@ import type {
   CacheStatus,
   CatalogViewPayload,
   CustomModInput,
+  DiscoveredGame,
   GameStatus,
   IniPreset,
   LaunchOptionsPayload,
@@ -104,7 +107,7 @@ const RECOMMENDED_DOWNLOAD_IDS = [
   "noexcuse-fg",
 ];
 
-const MAX_RECENT_GAMES = 32;
+const MAX_RECENT_GAMES = 128;
 const RECENT_STORAGE_KEY = "optideck_recent_games_v1";
 const LEGACY_RECENT_STORAGE_KEY = "optimanager_recent_games_v1";
 const WELCOME_DISMISSED_KEY = "optideck_welcome_dismissed_v1";
@@ -261,6 +264,11 @@ export default function App() {
   const [activeProgress, setActiveProgress] =
     useState<CacheDownloadProgress | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [logModalTarget, setLogModalTarget] = useState<{
+    title: string;
+    targetDir: string;
+  } | null>(null);
 
   const t = STRINGS[lang];
 
@@ -312,23 +320,68 @@ export default function App() {
       exeName: string,
       exePath: string,
       iconUrl: string | null,
-      detectedAnticheat: string[]
+      detectedAnticheat: string[],
+      extra?: {
+        display_name?: string;
+        source?: string;
+        target_install_dir?: string;
+        cover_data_url?: string | null;
+        installed_version?: string | null;
+        installed_preset?: string | null;
+        installed_proxy?: string | null;
+        installed_files_count?: number | null;
+        has_existing_opti?: boolean;
+      }
     ) => {
+      const normKey = path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
       setRecentGames((prev) => {
         const existing = prev.find(
-          (g) => g.path.toLowerCase() === path.toLowerCase()
+          (g) =>
+            g.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() ===
+            normKey
         );
         const next: RecentGame[] = [
           {
             path,
             exe_name: exeName,
             exe_path: exePath,
+            display_name: extra?.display_name ?? existing?.display_name,
+            source: extra?.source ?? existing?.source,
+            target_install_dir:
+              extra?.target_install_dir ?? existing?.target_install_dir,
             last_opened: Date.now(),
-            cover_data_url: existing?.cover_data_url ?? null,
+            cover_data_url:
+              extra?.cover_data_url !== undefined
+                ? extra.cover_data_url
+                : (existing?.cover_data_url ?? null),
             icon_data_url: iconUrl ?? existing?.icon_data_url ?? null,
             detected_anticheat: detectedAnticheat,
+            installed_version:
+              extra?.installed_version !== undefined
+                ? extra.installed_version
+                : existing?.installed_version,
+            installed_preset:
+              extra?.installed_preset !== undefined
+                ? extra.installed_preset
+                : existing?.installed_preset,
+            installed_proxy:
+              extra?.installed_proxy !== undefined
+                ? extra.installed_proxy
+                : existing?.installed_proxy,
+            installed_files_count:
+              extra?.installed_files_count !== undefined
+                ? extra.installed_files_count
+                : existing?.installed_files_count,
+            has_existing_opti:
+              extra?.has_existing_opti !== undefined
+                ? extra.has_existing_opti
+                : existing?.has_existing_opti,
           },
-          ...prev.filter((g) => g.path.toLowerCase() !== path.toLowerCase()),
+          ...prev.filter(
+            (g) =>
+              g.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() !==
+              normKey
+          ),
         ].slice(0, MAX_RECENT_GAMES);
         saveRecentGames(next);
         return next;
@@ -376,7 +429,15 @@ export default function App() {
           status.report.primary_exe.file_name,
           status.report.primary_exe.exe_path,
           iconUrl,
-          status.report.detected_anticheat ?? []
+          status.report.detected_anticheat ?? [],
+          {
+            target_install_dir: status.report.target_install_dir,
+            installed_version: status.installed?.optiscaler_version ?? null,
+            installed_preset: status.installed?.preset_name ?? null,
+            installed_proxy: status.installed?.proxy_dll ?? null,
+            installed_files_count: status.installed?.files_count ?? null,
+            has_existing_opti: status.report.has_existing_opti_install,
+          }
         );
 
         pushLog(
@@ -1004,6 +1065,61 @@ export default function App() {
     if (p) await loadGame(p);
   };
 
+  const handleImportDiscoveredGames = async (discovered: DiscoveredGame[]) => {
+    const importedEntries: RecentGame[] = [];
+
+    for (const item of discovered) {
+      let coverDataUrl: string | null = null;
+      if (item.cover_path) {
+        coverDataUrl = await readImageDataUrl(item.cover_path).catch(() => null);
+      }
+
+      const status = await getGameStatus(item.install_dir).catch(() => null);
+      const exeName = status?.report.primary_exe.file_name ?? `${item.name}.exe`;
+      const exePath = status?.report.primary_exe.exe_path;
+      const iconUrl =
+        !coverDataUrl && exePath
+          ? await extractExeIconDataUrl(exePath).catch(() => null)
+          : null;
+
+      importedEntries.push({
+        path: status?.report.game_root ?? item.install_dir,
+        exe_name: exeName,
+        exe_path: exePath,
+        display_name: item.name,
+        source: item.source,
+        target_install_dir: status?.report.target_install_dir,
+        last_opened: Date.now(),
+        cover_data_url: coverDataUrl,
+        icon_data_url: iconUrl,
+        detected_anticheat: status?.report.detected_anticheat ?? [],
+        installed_version: status?.installed?.optiscaler_version ?? null,
+        installed_preset: status?.installed?.preset_name ?? null,
+        installed_proxy: status?.installed?.proxy_dll ?? null,
+        installed_files_count: status?.installed?.files_count ?? null,
+        has_existing_opti: status?.report.has_existing_opti_install ?? false,
+      });
+    }
+
+    if (importedEntries.length > 0) {
+      setRecentGames((prev) => {
+        const norm = (p: string) =>
+          p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+        const existingKeys = new Set(prev.map((g) => norm(g.path)));
+        const fresh = importedEntries.filter((g) => !existingKeys.has(norm(g.path)));
+        const next = [...fresh, ...prev].slice(0, MAX_RECENT_GAMES);
+        saveRecentGames(next);
+        return next;
+      });
+      pushLog(
+        "success",
+        lang === "en"
+          ? `Imported ${importedEntries.length} game(s) from detected libraries.`
+          : `Importados ${importedEntries.length} juego(s) desde las bibliotecas detectadas.`
+      );
+    }
+  };
+
   const handleChangeExe = async () => {
     if (!game) return;
     const chosen = await pickExeFile(t.pickExeTitle, game.report.game_root);
@@ -1250,7 +1366,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-mono text-zinc-600">v1.1.1</span>
+            <span className="text-[11px] font-mono text-zinc-600">v1.2.0</span>
             <button
               type="button"
               title={t.helpGuideTip}
@@ -1292,6 +1408,10 @@ export default function App() {
             onUpdateAllGames={() => void handleUpdateAllGames()}
             onDismissUpdateAllSummary={() => setUpdateAllSummary(null)}
             onPickGame={handlePickGame}
+            onOpenScanLibraries={() => setScanModalOpen(true)}
+            onOpenGameLog={(title, targetDir) =>
+              setLogModalTarget({ title, targetDir })
+            }
             onChangeExe={() => void handleChangeExe()}
             onBackToGames={handleClearGame}
             onLoadRecent={(p) => void loadGame(p)}
@@ -1372,6 +1492,24 @@ export default function App() {
           <LogView lang={lang} logs={logs} onClear={() => setLogs([])} />
         )}
       </main>
+
+      {scanModalOpen && (
+        <ScanLibrariesModal
+          lang={lang}
+          existingPaths={recentGames.map((g) => g.path)}
+          onClose={() => setScanModalOpen(false)}
+          onImport={handleImportDiscoveredGames}
+        />
+      )}
+
+      {logModalTarget && (
+        <OptiScalerLogModal
+          lang={lang}
+          gameTitle={logModalTarget.title}
+          targetDir={logModalTarget.targetDir}
+          onClose={() => setLogModalTarget(null)}
+        />
+      )}
 
       {welcomeOpen && (
         <WelcomeModal

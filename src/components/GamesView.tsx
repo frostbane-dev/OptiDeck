@@ -2,11 +2,13 @@ import { useMemo, useState } from "react";
 import { getPresetName, STRINGS, type Lang } from "../i18n";
 import { detectModConflicts } from "../lib/conflicts";
 import {
+  FileTextIcon,
   FolderIcon,
   GamepadIcon,
+  ImageIcon,
   PlayIcon,
+  ScanRadarIcon,
   SearchIcon,
-  SlidersIcon,
   TrashIcon,
 } from "./Icons";
 import type {
@@ -50,6 +52,8 @@ interface GamesViewProps {
   onUpdateAllGames: () => void;
   onDismissUpdateAllSummary: () => void;
   onPickGame: () => void;
+  onOpenScanLibraries: () => void;
+  onOpenGameLog: (title: string, targetDir: string) => void;
   onChangeExe: () => void;
   onBackToGames: () => void;
   onLoadRecent: (path: string) => void;
@@ -124,6 +128,24 @@ function cleanDisplayTitle(exeName: string): string {
   return exeName.replace(/\.exe$/i, "");
 }
 
+function getShortPath(fullPath: string): string {
+  const parts = fullPath.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (parts.length <= 2) return fullPath;
+  return `…/${parts.slice(-2).join("/")}`;
+}
+
+function formatCardDate(ts: number, lang: Lang): string {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleDateString(lang === "es" ? "es-ES" : "en-US", {
+      month: "short",
+      day: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
+
 export function GamesView({
   lang,
   game,
@@ -150,6 +172,8 @@ export function GamesView({
   onUpdateAllGames,
   onDismissUpdateAllSummary,
   onPickGame,
+  onOpenScanLibraries,
+  onOpenGameLog,
   onChangeExe,
   onBackToGames,
   onLoadRecent,
@@ -214,7 +238,10 @@ export function GamesView({
     if (!q) return recentGames;
     return recentGames.filter(
       (g) =>
-        g.exe_name.toLowerCase().includes(q) || g.path.toLowerCase().includes(q)
+        (g.display_name ?? "").toLowerCase().includes(q) ||
+        g.exe_name.toLowerCase().includes(q) ||
+        g.path.toLowerCase().includes(q) ||
+        (g.source ?? "").toLowerCase().includes(q)
     );
   }, [recentGames, search]);
 
@@ -300,6 +327,17 @@ export function GamesView({
 
           <button
             type="button"
+            title={t.scanLibrariesTip}
+            onClick={onOpenScanLibraries}
+            disabled={busy !== null}
+            className="inline-flex items-center gap-2 rounded-xl border border-zinc-700/90 bg-[#141418] px-4 py-2.5 text-sm font-semibold text-zinc-200 hover:border-cyan-500/55 hover:text-cyan-300 transition disabled:opacity-50"
+          >
+            <ScanRadarIcon className="w-4 h-4" />
+            {t.scanLibrariesBtn}
+          </button>
+
+          <button
+            type="button"
             onClick={onPickGame}
             disabled={busy !== null}
             className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-md shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
@@ -347,7 +385,7 @@ export function GamesView({
           </div>
         )}
 
-        {/* Grid de pósteres verticales aspect-[3/4] o Dropzone inicial */}
+        {/* Grid de carátulas verticales 2:3 estilo Svalen o Dropzone inicial */}
         {recentGames.length === 0 ? (
           <button
             type="button"
@@ -373,123 +411,181 @@ export function GamesView({
           </div>
         ) : (
           <div
-            className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5 rounded-2xl transition ${
+            className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 rounded-2xl transition ${
               dragOver ? "ring-2 ring-cyan-400/70 p-2 bg-cyan-500/5" : ""
             }`}
           >
-            {filteredGames.map((rg) => (
-              <div
-                key={rg.path}
-                className="group relative aspect-[3/4] overflow-hidden rounded-2xl border border-zinc-800/90 bg-[#141418] shadow-lg transition hover:-translate-y-0.5 hover:border-cyan-500/55 flex flex-col"
-              >
-                {/* Póster / Carátula */}
-                <div
-                  onClick={() => onLoadRecent(rg.path)}
-                  className="relative flex-1 w-full cursor-pointer overflow-hidden bg-gradient-to-br from-sky-950/80 via-[#151720] to-[#0e0e13]"
-                >
-                  {rg.cover_data_url ? (
-                    <img
-                      src={rg.cover_data_url}
-                      alt={rg.exe_name}
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4">
-                      {rg.icon_data_url ? (
-                        <img
-                          src={rg.icon_data_url}
-                          alt=""
-                          className="h-16 w-16 rounded-2xl shadow-xl"
-                        />
-                      ) : (
-                        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-900/90 border border-zinc-800 text-cyan-400">
-                          <GamepadIcon className="w-8 h-8" />
-                        </div>
-                      )}
-                    </div>
-                  )}
+            {filteredGames.map((rg) => {
+              const title = rg.display_name || cleanDisplayTitle(rg.exe_name);
+              const isInstalled = Boolean(rg.installed_version);
+              const statusDotClass = isInstalled
+                ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                : rg.has_existing_opti
+                  ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                  : "bg-sky-400/90";
+              const statusLabel = isInstalled
+                ? rg.installed_version || t.cardBadgeActive
+                : rg.has_existing_opti
+                  ? t.cardBadgeDetected
+                  : t.cardBadgeReady;
+              const microLeft = isInstalled
+                ? rg.installed_preset || t.cardBadgeActive
+                : rg.has_existing_opti
+                  ? t.statusPrev
+                  : t.cardDefaultPreset;
+              const microRight =
+                rg.installed_proxy ||
+                (rg.installed_files_count
+                  ? `${rg.installed_files_count} files`
+                  : t.cardNoProxy);
+              const subtitleMeta = rg.source
+                ? `${rg.source} · ${getShortPath(rg.path)}`
+                : rg.last_opened
+                  ? `${t.cardLastOpened(formatCardDate(rg.last_opened, lang))} · ${getShortPath(rg.path)}`
+                  : getShortPath(rg.path);
 
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#101015] to-transparent" />
-
-                  {rg.detected_anticheat && rg.detected_anticheat.length > 0 && (
-                    <div
-                      title={t.antiCheatWarningTitle(rg.detected_anticheat.join(", "))}
-                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-950/90 px-2 py-0.5 text-[11px] font-semibold text-amber-200 shadow-sm backdrop-blur"
-                    >
-                      <span>⚠</span>
-                      <span>{t.antiCheatBadge}</span>
-                    </div>
-                  )}
-
-                  {/* Controles superiores en hover (Carátula y ×) */}
-                  <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between opacity-0 group-hover:opacity-100 transition">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onChangeCover(rg.path);
-                      }}
-                      className="rounded-lg bg-zinc-950/85 border border-zinc-700/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-cyan-400/60 hover:text-cyan-300 backdrop-blur"
-                    >
-                      {t.changeCover}
-                    </button>
-                    <button
-                      type="button"
-                      title={t.removeRecent}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveRecent(rg.path);
-                      }}
-                      className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-950/85 border border-zinc-700/80 text-sm text-zinc-300 hover:bg-red-500/25 hover:border-red-400/50 hover:text-red-300 backdrop-blur"
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-
-                {/* Barra inferior oscura estilo Heroic (p-3) */}
-                <div className="shrink-0 bg-[#101015] border-t border-zinc-800/80 p-3 flex items-center justify-between gap-2">
+              return (
+                <div key={rg.path} className="group flex flex-col">
+                  {/* Tarjeta vertical 2:3 con glassmorphism, badge superior y micro-info inferior */}
                   <div
                     onClick={() => onLoadRecent(rg.path)}
-                    className="min-w-0 cursor-pointer"
+                    className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden rounded-2xl border border-white/10 bg-[#14141a]/90 shadow-lg shadow-black/45 backdrop-blur-sm transition-all duration-300 group-hover:-translate-y-1 group-hover:border-cyan-400/50 group-hover:shadow-xl group-hover:shadow-cyan-500/10"
+                  >
+                    {rg.cover_data_url ? (
+                      <img
+                        src={rg.cover_data_url}
+                        alt={title}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="relative flex h-full w-full flex-col items-center justify-center gap-3.5 bg-gradient-to-br from-[#181c28] via-[#12131a] to-[#0b0c10] p-5 text-center">
+                        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(34,211,238,0.12),transparent_65%)]" />
+                        {rg.icon_data_url ? (
+                          <img
+                            src={rg.icon_data_url}
+                            alt=""
+                            className="relative h-14 w-14 rounded-2xl shadow-xl ring-1 ring-white/10"
+                          />
+                        ) : (
+                          <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-zinc-900/90 text-cyan-400 shadow-inner">
+                            <GamepadIcon className="w-7 h-7" />
+                          </div>
+                        )}
+                        <div className="relative line-clamp-3 text-sm font-bold tracking-tight text-zinc-200/95 leading-snug">
+                          {title}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Badge / Pill translúcido superior derecho */}
+                    <div className="pointer-events-none absolute right-2.5 top-2.5 z-10 inline-flex max-w-[75%] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-950/70 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 shadow-sm backdrop-blur-md">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`}
+                      />
+                      <span className="truncate">{statusLabel}</span>
+                    </div>
+
+                    {/* Acciones rápidas en hover (esquina superior izquierda) */}
+                    <div className="absolute left-2.5 top-2.5 z-20 flex flex-col gap-1.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        title={t.changeCover}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onChangeCover(rg.path);
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-zinc-950/80 text-zinc-200 backdrop-blur-md hover:border-cyan-400/60 hover:text-cyan-300 transition"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={t.viewLogTip}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenGameLog(title, rg.target_install_dir || rg.path);
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-zinc-950/80 text-zinc-200 backdrop-blur-md hover:border-cyan-400/60 hover:text-cyan-300 transition"
+                      >
+                        <FileTextIcon className="w-3.5 h-3.5" />
+                      </button>
+                      {rg.exe_path && (
+                        <button
+                          type="button"
+                          title={t.launchGame}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onLaunchGame(rg.exe_path!);
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-500/90 text-zinc-950 shadow-sm hover:brightness-110 transition"
+                        >
+                          <PlayIcon className="w-3.5 h-3.5 ml-0.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title={t.removeRecent}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveRecent(rg.path);
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-zinc-950/80 text-sm leading-none text-zinc-300 backdrop-blur-md hover:border-red-400/60 hover:bg-red-500/25 hover:text-red-200 transition"
+                      >
+                        ×
+                      </button>
+                    </div>
+
+                    {/* Badge de Anti-Cheat si existe */}
+                    {rg.detected_anticheat && rg.detected_anticheat.length > 0 && (
+                      <div
+                        title={t.antiCheatWarningTitle(
+                          rg.detected_anticheat.join(", ")
+                        )}
+                        className="absolute bottom-9 left-2.5 z-10 inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-950/85 px-2 py-0.5 text-[10px] font-semibold text-amber-200 shadow-sm backdrop-blur-md"
+                      >
+                        <span>⚠</span>
+                        <span>{t.antiCheatBadge}</span>
+                      </div>
+                    )}
+
+                    {/* Degradado oscuro inferior con micro-información en una sola línea */}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent px-3 pb-2.5 pt-10">
+                      <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
+                        <span className="truncate font-medium text-zinc-200/95">
+                          {microLeft}
+                        </span>
+                        <span
+                          className={`shrink-0 font-mono font-semibold ${
+                            isInstalled ? "text-emerald-400" : "text-zinc-400"
+                          }`}
+                        >
+                          {microRight}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Título en negrita y metadatos discretos DEBAJO de la carátula */}
+                  <div
+                    onClick={() => onLoadRecent(rg.path)}
+                    className="mt-2.5 cursor-pointer px-0.5"
                   >
                     <div
-                      title={rg.exe_name}
-                      className="truncate text-sm font-semibold text-zinc-100"
+                      title={title}
+                      className="truncate text-sm font-bold text-zinc-100 group-hover:text-white transition"
                     >
-                      {cleanDisplayTitle(rg.exe_name)}
+                      {title}
                     </div>
                     <div
                       title={rg.path}
-                      className="truncate font-mono text-[10px] text-zinc-500 mt-0.5"
+                      className="mt-0.5 truncate text-xs text-zinc-500"
                     >
-                      {rg.exe_name}
+                      {subtitleMeta}
                     </div>
                   </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      title={t.configureGameTip}
-                      onClick={() => onLoadRecent(rg.path)}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-[#18181f] text-zinc-300 hover:border-cyan-500/50 hover:text-cyan-300 transition"
-                    >
-                      <SlidersIcon className="w-4 h-4" />
-                    </button>
-                    {rg.exe_path && (
-                      <button
-                        type="button"
-                        title={t.launchGame}
-                        onClick={() => onLaunchGame(rg.exe_path!)}
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-cyan-400 text-zinc-950 shadow-sm shadow-cyan-500/30 hover:brightness-110 transition"
-                      >
-                        <PlayIcon className="w-4 h-4 ml-0.5" />
-                      </button>
-                    )}
-                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -576,6 +672,21 @@ export function GamesView({
                 className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
               >
                 ▶ {t.launchGame}
+              </button>
+              <button
+                type="button"
+                title={t.viewLogTip}
+                onClick={() =>
+                  onOpenGameLog(
+                    cleanDisplayTitle(game.report.primary_exe.file_name),
+                    game.report.target_install_dir
+                  )
+                }
+                disabled={busy !== null}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-4 py-2.5 text-sm font-semibold text-zinc-200 hover:border-cyan-500/40 hover:text-cyan-300 transition disabled:opacity-50"
+              >
+                <FileTextIcon className="w-4 h-4" />
+                {t.viewLogBtn}
               </button>
               <button
                 type="button"
