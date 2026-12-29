@@ -1914,12 +1914,20 @@ pub fn parse_quick_ini(content: &str) -> QuickIniConfig {
                 ("spoofing", "streamlinespoofing") => cfg.streamline_spoofing = as_bool,
                 ("upscalers", "dx12upscaler") => {
                     if !val.is_empty() {
-                        cfg.dx12_upscaler = val.to_ascii_lowercase();
+                        let lower = val.to_ascii_lowercase();
+                        cfg.dx12_upscaler = match lower.as_str() {
+                            "auto" | "dlss" | "xess" | "fsr31" | "fsr22" => lower,
+                            _ => val.to_string(),
+                        };
                     }
                 }
                 ("framegen", "fgtype") => {
                     if !val.is_empty() {
-                        cfg.fg_type = val.to_ascii_lowercase();
+                        let lower = val.to_ascii_lowercase();
+                        cfg.fg_type = match lower.as_str() {
+                            "auto" | "nofg" | "nukems" | "optifg" => lower,
+                            _ => val.to_string(),
+                        };
                     }
                 }
                 ("plugins", "loadasiplugins") => cfg.load_asi_plugins = as_bool,
@@ -2850,6 +2858,30 @@ MyCustomFlag=keep_me\n";
         assert!(reparsed.hdr_enabled);
         assert_eq!(reparsed.shortcut_key, "0x7B");
         assert_eq!(reparsed.fps_cap, 120);
+    }
+
+    #[test]
+    fn quick_ini_preserves_custom_dx12_upscaler_and_fg_type_values() {
+        let original = "[Upscalers]\n\
+Dx12Upscaler=CustomUpscalerV2\n\
+\n\
+[FrameGen]\n\
+FGType=CustomExperimentalFG\n\
+\n\
+[Menu]\n\
+ShowFps=false\n";
+
+        let mut parsed = parse_quick_ini(original);
+        assert_eq!(parsed.dx12_upscaler, "CustomUpscalerV2");
+        assert_eq!(parsed.fg_type, "CustomExperimentalFG");
+
+        // Modify an unrelated field and save
+        parsed.show_fps = true;
+        let updated = apply_quick_ini(original, &parsed);
+
+        assert!(updated.contains("Dx12Upscaler=CustomUpscalerV2"));
+        assert!(updated.contains("FGType=CustomExperimentalFG"));
+        assert!(updated.contains("ShowFps=true"));
     }
 
     #[test]

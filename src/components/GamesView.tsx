@@ -118,6 +118,17 @@ const FG_TYPES = [
   { label: "OptiFG (optifg)", value: "optifg" },
 ];
 
+function withCustomSelectOption(
+  options: Array<{ label: string; value: string }>,
+  currentValue: string | undefined,
+): Array<{ label: string; value: string }> {
+  const trimmed = currentValue?.trim();
+  if (!trimmed || options.some((opt) => opt.value === trimmed)) {
+    return options;
+  }
+  return [...options, { label: `${trimmed} (custom)`, value: trimmed }];
+}
+
 const DEFAULT_QUICK_INI: QuickIniConfig = {
   overlay_menu: true,
   show_fps: true,
@@ -1310,7 +1321,10 @@ export function GamesView({
                         dx12_upscaler: val,
                       })
                     }
-                    options={DX12_UPSCALERS}
+                    options={withCustomSelectOption(
+                      DX12_UPSCALERS,
+                      activeIni.dx12_upscaler,
+                    )}
                     className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100 focus:border-cyan-500/60"
                   />
                 </div>
@@ -1326,7 +1340,10 @@ export function GamesView({
                         fg_type: val,
                       })
                     }
-                    options={FG_TYPES}
+                    options={withCustomSelectOption(
+                      FG_TYPES,
+                      activeIni.fg_type,
+                    )}
                     className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100 focus:border-cyan-500/60"
                   />
                 </div>

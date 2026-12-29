@@ -2,6 +2,13 @@
 
 All notable changes to **OptiDeck** are documented in this file.
 
+## [1.3.1] - 2026-12-29
+
+### Fixed
+- **Linux WebKitGTK + NVIDIA blurry text:** Automatically sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` on Linux (`#[cfg(target_os = "linux")]`) unless already overridden by the user, and adds `text-rendering: optimizeLegibility;` alongside `-webkit-font-smoothing: antialiased;` in `src/styles.css` for crisp UI rendering on KDE Plasma / Wayland / X11.
+- **Dynamic sidebar version label:** Replaced the previously hardcoded `v1.2.0` sidebar version with Tauri's `getVersion()` (with `package.json` fallback) so the displayed version always matches the installed release.
+- **Preserve custom `OptiScaler.ini` values:** Keeps `DX12 Upscaler` and `Frame Gen (FGType)` selectors strictly limited to valid native `OptiScaler.ini` keys while displaying and preserving any pre-existing custom `Dx12Upscaler=` or `FGType=` values verbatim when saving other INI changes.
+
 ## [1.3.0] - 2026-12-29
 
 ### Fixed
