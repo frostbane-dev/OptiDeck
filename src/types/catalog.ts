@@ -158,9 +158,24 @@ export interface OptiScalerLogPayload {
   truncated: boolean;
 }
 
+export interface EnvVarPair {
+  key: string;
+  value: string;
+}
+
 export interface LaunchOptionsPayload {
   is_linux: boolean;
   command: string;
+  steam_command: string;
+  heroic_env_vars: EnvVarPair[];
+}
+
+export interface HeroicNvapiCheck {
+  is_heroic_game: boolean;
+  app_name?: string | null;
+  missing_auto_install_nvapi: boolean;
+  missing_nvapi64_dll: boolean;
+  wine_prefix?: string | null;
 }
 
 export interface CustomModsImportSummary {
@@ -198,6 +213,10 @@ export interface QuickIniConfig {
   hdr_enabled: boolean;
   shortcut_key: string;
   fps_cap: number;
+  dx12_upscaler: string;
+  fg_type: string;
+  streamline_spoofing: boolean;
+  load_asi_plugins: boolean;
 }
 
 export interface IniPreset {
@@ -207,6 +226,8 @@ export interface IniPreset {
 }
 
 export type UpscalerDllKind = "fsr" | "dlss" | "xess";
+
+export type HotSwapDllKind = UpscalerDllKind | "proxy";
 
 export interface StoredDllVersion {
   id: string;
@@ -266,6 +287,8 @@ export interface GameStatus {
   installed: InstalledSummary | null;
   all_proxies: string[];
   custom_exe_selected?: boolean;
+  is_linux?: boolean;
+  heroic_nvapi_check?: HeroicNvapiCheck | null;
 }
 
 export interface LogLine {

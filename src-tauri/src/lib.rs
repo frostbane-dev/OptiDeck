@@ -17,11 +17,12 @@ use commands::extras_cmds::{
 };
 use commands::game_cmds::{
     export_portable_pack, extract_exe_icon_data_url, generate_profile_config,
-    get_available_profiles, get_game_status, get_launch_options, install_game_bundle,
-    install_to_game, launch_game_exe, open_external_url, open_folder_in_explorer,
-    read_image_data_url, read_optiscaler_ini, read_optiscaler_log, scan_game,
-    scan_game_libraries, set_game_exe_override, uninstall_from_game, uninstall_game_bundle,
-    update_all_games, write_optiscaler_ini,
+    get_available_profiles, get_game_status, get_global_ini_config, get_launch_options,
+    hot_swap_game_dll, hot_swap_proxy_dll, install_game_bundle, install_to_game, launch_game_exe,
+    open_external_url, open_folder_in_explorer, read_image_data_url, read_optiscaler_ini,
+    read_optiscaler_log, save_global_ini_config, scan_game, scan_game_libraries,
+    set_game_exe_override, uninstall_from_game, uninstall_game_bundle, update_all_games,
+    write_optiscaler_ini,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -69,8 +70,12 @@ pub fn run() {
             open_folder_in_explorer,
             open_external_url,
             launch_game_exe,
+            get_global_ini_config,
+            save_global_ini_config,
             read_optiscaler_ini,
             write_optiscaler_ini,
+            hot_swap_proxy_dll,
+            hot_swap_game_dll,
             list_ini_presets,
             save_ini_preset,
             rename_ini_preset,

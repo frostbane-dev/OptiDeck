@@ -9,8 +9,10 @@ import type {
   DiscoveredGame,
   DownloadOutcome,
   GameStatus,
+  HotSwapDllKind,
   ImportCustomModsPayload,
   IniPreset,
+  InstalledSummary,
   LaunchOptionsPayload,
   OptiScalerLogPayload,
   QuickIniConfig,
@@ -116,11 +118,31 @@ export const getLaunchOptions = (proxyDll: string) =>
 export const launchGameExe = (exePath: string) =>
   invoke<void>("launch_game_exe", { exePath });
 
+export const getGlobalIniConfig = () =>
+  invoke<QuickIniConfig>("get_global_ini_config");
+
+export const saveGlobalIniConfig = (config: QuickIniConfig) =>
+  invoke<void>("save_global_ini_config", { config });
+
 export const readOptiScalerIni = (targetDir: string) =>
   invoke<QuickIniConfig>("read_optiscaler_ini", { targetDir });
 
 export const writeOptiScalerIni = (targetDir: string, config: QuickIniConfig) =>
   invoke<void>("write_optiscaler_ini", { targetDir, config });
+
+export const hotSwapProxyDll = (targetDir: string, newProxyDll: string) =>
+  invoke<InstalledSummary>("hot_swap_proxy_dll", { targetDir, newProxyDll });
+
+export const hotSwapGameDll = (
+  targetDir: string,
+  kind: HotSwapDllKind,
+  sourceDllPath: string
+) =>
+  invoke<string>("hot_swap_game_dll", {
+    targetDir,
+    kind,
+    sourceDllPath,
+  });
 
 export const listIniPresets = () => invoke<IniPreset[]>("list_ini_presets");
 

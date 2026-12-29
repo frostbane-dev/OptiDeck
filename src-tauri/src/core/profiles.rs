@@ -227,11 +227,7 @@ LogToFile=false\n",
     }
 }
 
-/// Construye el string exacto de `WINEDLLOVERRIDES` para Steam/Proton en Linux:
-/// `WINEDLLOVERRIDES="<proxy>=n,b" %command%`
-///
-/// Elimina la extensión `.dll` (case-insensitive) porque Wine/Proton espera el nombre base del módulo.
-pub fn format_wine_dll_overrides(proxy_dll: &str) -> String {
+fn extract_proxy_stem(proxy_dll: &str) -> &str {
     let trimmed = proxy_dll.trim();
     let lower = trimmed.to_ascii_lowercase();
     let stem = if lower.ends_with(".dll") {
@@ -239,9 +235,42 @@ pub fn format_wine_dll_overrides(proxy_dll: &str) -> String {
     } else {
         trimmed
     };
-    let clean_stem = if stem.is_empty() { "dxgi" } else { stem };
+    if stem.is_empty() {
+        "dxgi"
+    } else {
+        stem
+    }
+}
 
+/// Construye el string exacto de `WINEDLLOVERRIDES` para Steam/Proton en Linux:
+/// `WINEDLLOVERRIDES="<proxy>=n,b" %command%`
+///
+/// Elimina la extensión `.dll` (case-insensitive) porque Wine/Proton espera el nombre base del módulo.
+pub fn format_wine_dll_overrides(proxy_dll: &str) -> String {
+    let clean_stem = extract_proxy_stem(proxy_dll);
     format!("WINEDLLOVERRIDES=\"{clean_stem}=n,b\" %command%")
+}
+
+/// Construye el comando completo recomendado para Steam (Launch Options) en Linux/Proton con soporte NVAPI/DLSS.
+pub fn format_steam_launch_options(proxy_dll: &str) -> String {
+    let clean_stem = extract_proxy_stem(proxy_dll);
+    format!(
+        "WINEDLLOVERRIDES=\"{clean_stem}=n,b\" PROTON_ENABLE_NVAPI=1 PROTON_HIDE_NVIDIA_GPU=0 DXVK_ENABLE_NVAPI=1 %command%"
+    )
+}
+
+/// Devuelve las variables de entorno recomendadas para Heroic Games Launcher en formato `(clave, valor)`.
+pub fn format_heroic_env_vars(proxy_dll: &str) -> Vec<(String, String)> {
+    let clean_stem = extract_proxy_stem(proxy_dll);
+    vec![
+        (
+            "WINEDLLOVERRIDES".to_string(),
+            format!("{clean_stem}=n,b"),
+        ),
+        ("PROTON_ENABLE_NVAPI".to_string(), "1".to_string()),
+        ("PROTON_HIDE_NVIDIA_GPU".to_string(), "0".to_string()),
+        ("DXVK_ENABLE_NVAPI".to_string(), "1".to_string()),
+    ]
 }
 
 #[cfg(test)]

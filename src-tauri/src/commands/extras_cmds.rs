@@ -560,6 +560,7 @@ mod tests {
             hdr_enabled: false,
             shortcut_key: "0x2D".to_string(),
             fps_cap: 120,
+            ..Default::default()
         }
     }
 

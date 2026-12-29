@@ -35,7 +35,10 @@ import {
   getCatalogView,
   getGameDllOverrides,
   getGameStatus,
+  getGlobalIniConfig,
   getLaunchOptions,
+  hotSwapGameDll,
+  hotSwapProxyDll,
   importCustomMods,
   importCustomOptiScalerDll,
   importDllVersion,
@@ -56,6 +59,7 @@ import {
   readOptiScalerIni,
   removeCustomMod,
   renameIniPreset,
+  saveGlobalIniConfig,
   saveIniPreset,
   saveJsonFile,
   setAppLanguage,
@@ -76,6 +80,7 @@ import type {
   CustomModInput,
   DiscoveredGame,
   GameStatus,
+  HotSwapDllKind,
   IniPreset,
   LaunchOptionsPayload,
   LogLine,
@@ -224,11 +229,14 @@ export default function App() {
   const [game, setGame] = useState<GameStatus | null>(null);
   const [recentGames, setRecentGames] = useState<RecentGame[]>(loadRecentGames);
   const [proxy, setProxy] = useState("dxgi.dll");
+  const [isLinux, setIsLinux] = useState(false);
   const [launchOpts, setLaunchOpts] = useState<LaunchOptionsPayload | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [iniConfig, setIniConfig] = useState<QuickIniConfig | null>(null);
   const [iniSaved, setIniSaved] = useState(false);
+  const [globalIniConfig, setGlobalIniConfig] = useState<QuickIniConfig | null>(null);
+  const [globalIniSaved, setGlobalIniSaved] = useState(false);
   const [iniPresets, setIniPresets] = useState<IniPreset[]>([]);
   const [dllVersions, setDllVersions] = useState<StoredDllVersion[]>([]);
   const [gameDllOverrides, setGameDllOverrides] = useState<Record<string, string>>({});
@@ -472,6 +480,10 @@ export default function App() {
       })
       .catch(() => {});
     void listIniPresets().then(setIniPresets).catch(() => {});
+    void getGlobalIniConfig().then(setGlobalIniConfig).catch(() => {});
+    void getLaunchOptions("dxgi.dll")
+      .then((res) => setIsLinux(res.is_linux))
+      .catch(() => {});
     void listDllVersions().then(setDllVersions).catch(() => {});
     void refreshCatalog().then((view) => {
       if (!view || hasManualSelectionRef.current) return;
@@ -630,6 +642,83 @@ export default function App() {
       setTimeout(() => setIniSaved(false), 1800);
     } catch (e) {
       pushLog("error", String(e));
+    }
+  };
+
+  const handleSaveGlobalIni = async (cfg: QuickIniConfig) => {
+    try {
+      await saveGlobalIniConfig(cfg);
+      setGlobalIniConfig(cfg);
+      setGlobalIniSaved(true);
+      setTimeout(() => setGlobalIniSaved(false), 1800);
+    } catch (e) {
+      pushLog("error", String(e));
+    }
+  };
+
+  const handleChangeOrHotSwapProxy = async (newProxy: string) => {
+    if (!game?.installed) {
+      setProxy(newProxy);
+      return;
+    }
+    if (newProxy.toLowerCase() === game.installed.proxy_dll.toLowerCase()) {
+      return;
+    }
+    setBusy("install");
+    try {
+      const updatedSummary = await hotSwapProxyDll(
+        game.report.target_install_dir,
+        newProxy
+      );
+      setProxy(updatedSummary.proxy_dll);
+      setGame((prev) =>
+        prev ? { ...prev, installed: updatedSummary } : prev
+      );
+      rememberRecentGame(
+        game.report.game_root,
+        game.report.primary_exe.file_name,
+        game.report.primary_exe.exe_path,
+        null,
+        game.report.detected_anticheat ?? [],
+        {
+          installed_proxy: updatedSummary.proxy_dll,
+          installed_files_count: updatedSummary.files_count,
+        }
+      );
+      setDllNotice(t.dllHotSwappedNotice(updatedSummary.proxy_dll));
+      setTimeout(() => setDllNotice(null), 3500);
+    } catch (e) {
+      pushLog("error", String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleHotSwapDll = async (kind: HotSwapDllKind) => {
+    if (!game) return;
+    const dllName =
+      kind === "proxy"
+        ? (game.installed?.proxy_dll ?? proxy)
+        : kind === "fsr"
+          ? "amd_fidelityfx_upscaler_dx12.dll"
+          : kind === "dlss"
+            ? "nvngx_dlss.dll"
+            : "libxess.dll";
+    const picked = await pickDllFile(t.dllPickTitle(dllName));
+    if (!picked) return;
+    setBusy("import");
+    try {
+      const swappedName = await hotSwapGameDll(
+        game.report.target_install_dir,
+        kind,
+        picked
+      );
+      setDllNotice(t.dllHotSwappedNotice(swappedName));
+      setTimeout(() => setDllNotice(null), 3500);
+    } catch (e) {
+      pushLog("error", String(e));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -1198,10 +1287,12 @@ export default function App() {
     setBusy(null);
   };
 
-  const handleCopyLaunch = async () => {
+  const handleCopyLaunch = async (customText?: string) => {
     const stem = effectiveProxy.replace(/\.dll$/i, "") || "dxgi";
     const cmd =
-      launchOpts?.command ?? `WINEDLLOVERRIDES="${stem}=n,b" %command%`;
+      customText ??
+      launchOpts?.steam_command ??
+      `WINEDLLOVERRIDES="${stem}=n,b" PROTON_ENABLE_NVAPI=1 PROTON_HIDE_NVIDIA_GPU=0 DXVK_ENABLE_NVAPI=1 %command%`;
     await navigator.clipboard.writeText(cmd);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -1422,6 +1513,7 @@ export default function App() {
             presetId={presetId}
             selectedInstallIds={selectedInstallIds}
             proxy={proxy}
+            isLinux={isLinux || Boolean(game?.is_linux) || Boolean(launchOpts?.is_linux)}
             launchOpts={launchOpts}
             copied={copied}
             dragOver={dragOver}
@@ -1430,6 +1522,8 @@ export default function App() {
             optiScalerChannel={optiScalerChannel}
             iniConfig={iniConfig}
             iniSaved={iniSaved}
+            globalIniConfig={globalIniConfig}
+            globalIniSaved={globalIniSaved}
             iniPresets={iniPresets}
             dllVersions={dllVersions}
             gameDllOverrides={gameDllOverrides}
@@ -1448,20 +1542,22 @@ export default function App() {
             onRemoveRecent={handleRemoveRecent}
             onChangeCover={(p) => void handleChangeCover(p)}
             onLaunchGame={(exe) => void handleLaunchGame(exe)}
-            onChangeProxy={setProxy}
+            onChangeProxy={(p) => void handleChangeOrHotSwapProxy(p)}
             onApplyPreset={handleApplyPreset}
             onToggleInstallId={handleToggleInstallId}
             onInstall={() => void handleInstall()}
             onUninstall={() => void handleUninstall()}
-            onCopyLaunch={() => void handleCopyLaunch()}
+            onCopyLaunch={(txt) => void handleCopyLaunch(txt)}
             onGoToDownloads={() => setTab("downloads")}
             onSaveIni={(cfg) => void handleSaveIni(cfg)}
+            onSaveGlobalIni={(cfg) => void handleSaveGlobalIni(cfg)}
             onSaveIniPreset={handleSaveIniPreset}
             onRenameIniPreset={handleRenameIniPreset}
             onDeleteIniPreset={handleDeleteIniPreset}
             onImportDllVersion={handleImportDllVersion}
             onDeleteDllVersion={handleDeleteDllVersion}
             onSelectGameDllOverride={handleSelectGameDllOverride}
+            onHotSwapDll={(kind) => void handleHotSwapDll(kind)}
           />
         )}
 

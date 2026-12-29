@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { getPresetName, STRINGS, type Lang } from "../i18n";
 import { detectModConflicts } from "../lib/conflicts";
+import { DarkSelect } from "./DarkSelect";
 import {
   FileTextIcon,
   FolderIcon,
@@ -17,6 +18,7 @@ import type {
   ComponentCategory,
   ComponentSource,
   GameStatus,
+  HotSwapDllKind,
   IniPreset,
   LaunchOptionsPayload,
   QuickIniConfig,
@@ -36,6 +38,7 @@ interface GamesViewProps {
   presetId: string;
   selectedInstallIds: string[];
   proxy: string;
+  isLinux: boolean;
   launchOpts: LaunchOptionsPayload | null;
   copied: boolean;
   dragOver: boolean;
@@ -44,6 +47,8 @@ interface GamesViewProps {
   optiScalerChannel: string | null;
   iniConfig: QuickIniConfig | null;
   iniSaved: boolean;
+  globalIniConfig: QuickIniConfig | null;
+  globalIniSaved: boolean;
   iniPresets: IniPreset[];
   dllVersions: StoredDllVersion[];
   gameDllOverrides: Record<string, string>;
@@ -65,9 +70,10 @@ interface GamesViewProps {
   onToggleInstallId: (id: string) => void;
   onInstall: () => void;
   onUninstall: () => void;
-  onCopyLaunch: () => void;
+  onCopyLaunch: (customText?: string) => void;
   onGoToDownloads: () => void;
   onSaveIni: (cfg: QuickIniConfig) => void;
+  onSaveGlobalIni: (cfg: QuickIniConfig) => void;
   onSaveIniPreset: (name: string, cfg: QuickIniConfig) => Promise<void>;
   onRenameIniPreset: (id: string, newName: string) => Promise<void>;
   onDeleteIniPreset: (id: string) => Promise<void>;
@@ -77,6 +83,7 @@ interface GamesViewProps {
     kind: UpscalerDllKind,
     versionId: string | null
   ) => Promise<void>;
+  onHotSwapDll: (kind: HotSwapDllKind) => void;
 }
 
 const CAT_BADGE: Record<ComponentCategory, string> = {
@@ -95,6 +102,36 @@ const MENU_KEYS = [
   { label: "F11 (0x7A)", value: "0x7A" },
   { label: "F12 (0x7B)", value: "0x7B" },
 ];
+
+const DX12_UPSCALERS = [
+  { label: "Auto (default)", value: "auto" },
+  { label: "DLSS (dlss)", value: "dlss" },
+  { label: "Intel XeSS (xess)", value: "xess" },
+  { label: "AMD FSR 3.1 (fsr31)", value: "fsr31" },
+  { label: "AMD FSR 2.2 (fsr22)", value: "fsr22" },
+];
+
+const FG_TYPES = [
+  { label: "Auto (default)", value: "auto" },
+  { label: "Disabled (nofg)", value: "nofg" },
+  { label: "Nukem / Streamline (nukems)", value: "nukems" },
+  { label: "OptiFG (optifg)", value: "optifg" },
+];
+
+const DEFAULT_QUICK_INI: QuickIniConfig = {
+  overlay_menu: true,
+  show_fps: true,
+  dxgi_spoof: true,
+  override_sharpness: false,
+  sharpness: 0.3,
+  hdr_enabled: false,
+  shortcut_key: "0x2D",
+  fps_cap: 0,
+  dx12_upscaler: "auto",
+  fg_type: "auto",
+  streamline_spoofing: true,
+  load_asi_plugins: true,
+};
 
 const UPSCALER_DLL_SLOTS: Array<{
   kind: UpscalerDllKind;
@@ -156,6 +193,7 @@ export function GamesView({
   presetId,
   selectedInstallIds,
   proxy,
+  isLinux,
   launchOpts,
   copied,
   dragOver,
@@ -164,6 +202,8 @@ export function GamesView({
   optiScalerChannel,
   iniConfig,
   iniSaved,
+  globalIniConfig,
+  globalIniSaved,
   iniPresets,
   dllVersions,
   gameDllOverrides,
@@ -188,16 +228,20 @@ export function GamesView({
   onCopyLaunch,
   onGoToDownloads,
   onSaveIni,
+  onSaveGlobalIni,
   onSaveIniPreset,
   onRenameIniPreset,
   onDeleteIniPreset,
   onImportDllVersion,
   onDeleteDllVersion,
   onSelectGameDllOverride,
+  onHotSwapDll,
 }: GamesViewProps) {
   const t = STRINGS[lang];
   const [search, setSearch] = useState("");
+  const [iniScope, setIniScope] = useState<"game" | "global">("game");
   const [iniDraft, setIniDraft] = useState<QuickIniConfig | null>(null);
+  const [globalIniDraft, setGlobalIniDraft] = useState<QuickIniConfig | null>(null);
   const [iniOpen, setIniOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
   const [presetError, setPresetError] = useState<string | null>(null);
@@ -206,8 +250,22 @@ export function GamesView({
   const [dllPanelOpen, setDllPanelOpen] = useState(false);
   const [addingDllKind, setAddingDllKind] = useState<UpscalerDllKind | null>(null);
   const [newDllLabel, setNewDllLabel] = useState("");
+  const [launcherTab, setLauncherTab] = useState<"steam" | "heroic">("steam");
+  const [copiedEnvKey, setCopiedEnvKey] = useState<string | null>(null);
 
-  const effectiveIni = iniDraft ?? iniConfig;
+  const effectiveGameIni: QuickIniConfig =
+    iniDraft ?? iniConfig ?? globalIniConfig ?? DEFAULT_QUICK_INI;
+  const effectiveGlobalIni: QuickIniConfig =
+    globalIniDraft ?? globalIniConfig ?? DEFAULT_QUICK_INI;
+  const activeIni: QuickIniConfig =
+    iniScope === "global" ? effectiveGlobalIni : effectiveGameIni;
+  const setActiveIniDraft = (next: QuickIniConfig) => {
+    if (iniScope === "global") {
+      setGlobalIniDraft(next);
+    } else {
+      setIniDraft(next);
+    }
+  };
 
   const modConflictWarning = useMemo(
     () =>
@@ -226,9 +284,27 @@ export function GamesView({
   const allComponents = catalogView?.catalog.components ?? [];
   const installed = game?.installed ?? null;
   const effectiveProxy = installed?.proxy_dll ?? proxy;
-  const wineOverrideCommand =
-    launchOpts?.command ??
-    `WINEDLLOVERRIDES="${effectiveProxy.replace(/\.dll$/i, "") || "dxgi"}=n,b" %command%`;
+  const proxyStem = effectiveProxy.replace(/\.dll$/i, "") || "dxgi";
+  const steamLaunchCommand =
+    launchOpts?.steam_command ??
+    `WINEDLLOVERRIDES="${proxyStem}=n,b" PROTON_ENABLE_NVAPI=1 PROTON_HIDE_NVIDIA_GPU=0 DXVK_ENABLE_NVAPI=1 %command%`;
+  const heroicEnvVars = launchOpts?.heroic_env_vars ?? [
+    { key: "WINEDLLOVERRIDES", value: `${proxyStem}=n,b` },
+    { key: "PROTON_ENABLE_NVAPI", value: "1" },
+    { key: "PROTON_HIDE_NVIDIA_GPU", value: "0" },
+    { key: "DXVK_ENABLE_NVAPI", value: "1" },
+  ];
+  const heroicCheck = game?.heroic_nvapi_check ?? null;
+  const showHeroicNvapiWarning = Boolean(
+    isLinux &&
+      heroicCheck?.is_heroic_game &&
+      (heroicCheck.missing_auto_install_nvapi || heroicCheck.missing_nvapi64_dll)
+  );
+  const handleCopyEnvText = async (key: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedEnvKey(key);
+    setTimeout(() => setCopiedEnvKey((cur) => (cur === key ? null : cur)), 1500);
+  };
   const detectedAntiCheat = game?.report.detected_anticheat ?? [];
   const conflicts = game?.report.proxy_recommendation.conflicting_proxies ?? [];
   const pendingUpdatesCount = cacheStatus?.pending.length ?? 0;
@@ -509,7 +585,7 @@ export function GamesView({
                       >
                         <FileTextIcon className="w-3.5 h-3.5" />
                       </button>
-                      {rg.exe_path && (
+                      {!isLinux && rg.exe_path && (
                         <button
                           type="button"
                           title={t.launchGame}
@@ -665,14 +741,25 @@ export function GamesView({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => onLaunchGame(game.report.primary_exe.exe_path)}
-                disabled={busy !== null}
-                className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
-              >
-                ▶ {t.launchGame}
-              </button>
+              {isLinux ? (
+                <button
+                  type="button"
+                  disabled
+                  title={t.linuxLaunchDisabledTip}
+                  className="rounded-xl border border-zinc-700/80 bg-zinc-900/80 px-4 py-2.5 text-sm font-semibold text-zinc-400 cursor-not-allowed"
+                >
+                  ⓘ {t.linuxLaunchDisabledLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onLaunchGame(game.report.primary_exe.exe_path)}
+                  disabled={busy !== null}
+                  className="rounded-xl bg-gradient-to-r from-sky-500 to-cyan-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm shadow-cyan-500/20 hover:brightness-110 transition disabled:opacity-50"
+                >
+                  ▶ {t.launchGame}
+                </button>
+              )}
               <button
                 type="button"
                 title={t.viewLogTip}
@@ -708,6 +795,36 @@ export function GamesView({
             </div>
           </div>
 
+          {/* Aviso informativo de lanzamiento en Linux */}
+          {isLinux && (
+            <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
+              <span className="mt-0.5 shrink-0 text-sky-300">ⓘ</span>
+              <span>{t.linuxLaunchBanner}</span>
+            </div>
+          )}
+
+          {/* Comprobación en solo lectura de Heroic / DXVK-NVAPI en Linux */}
+          {showHeroicNvapiWarning && heroicCheck && (
+            <div className="mt-4 flex items-start gap-3 rounded-xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-amber-100">
+              <span className="mt-0.5 text-base leading-none text-amber-300 shrink-0">
+                ⚠
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-sm font-semibold text-amber-200">
+                  {t.heroicNvapiWarnTitle}
+                </div>
+                <p className="text-xs leading-relaxed text-amber-200/85">
+                  {heroicCheck.missing_auto_install_nvapi &&
+                  heroicCheck.missing_nvapi64_dll
+                    ? t.heroicNvapiWarnBoth
+                    : heroicCheck.missing_auto_install_nvapi
+                      ? t.heroicNvapiWarnConfig
+                      : t.heroicNvapiWarnDll}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Advertencia de Anti-Cheat detectado */}
           {detectedAntiCheat.length > 0 && (
             <div className="mt-5 flex items-start gap-3 rounded-xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-amber-100">
@@ -725,28 +842,52 @@ export function GamesView({
             </div>
           )}
 
-          {/* Controles Proxy DLL + Presets rápidos */}
+          {/* Controles Proxy DLL (con Hot-Swap cuando ya está instalado) + Presets rápidos */}
           <div className="mt-5 grid grid-cols-1 gap-5 border-t border-zinc-800/70 pt-5 sm:grid-cols-2">
-            <label className="flex flex-col gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              {t.proxyDll}
-              <select
-                value={effectiveProxy}
-                disabled={!!installed || busy !== null}
-                onChange={(e) => onChangeProxy(e.target.value)}
-                className="h-11 rounded-xl border border-zinc-700/80 bg-[#0c0c0f] px-3.5 text-sm text-zinc-100 outline-none focus:border-cyan-500/60 disabled:opacity-50"
-              >
-                {game.all_proxies.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                    {p === game.report.proxy_recommendation.recommended_proxy
-                      ? ` (${t.recommended})`
-                      : conflicts.includes(p)
-                        ? ` (${t.inUse})`
-                        : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  {t.proxyDll}
+                </span>
+                {installed && (
+                  <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                    ⇄ {t.proxyHotSwapBadge}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <DarkSelect
+                    ariaLabel={t.proxyDll}
+                    value={effectiveProxy}
+                    disabled={busy !== null}
+                    onChange={onChangeProxy}
+                    options={game.all_proxies.map((p) => ({
+                      value: p,
+                      label: `${p}${
+                        p === game.report.proxy_recommendation.recommended_proxy
+                          ? ` (${t.recommended})`
+                          : conflicts.includes(p)
+                            ? ` (${t.inUse})`
+                            : ""
+                      }`,
+                    }))}
+                    className="h-11 rounded-xl border border-zinc-700/80 bg-[#0c0c0f] px-3.5 text-sm text-zinc-100 focus:border-cyan-500/60"
+                  />
+                </div>
+                {installed && (
+                  <button
+                    type="button"
+                    title={t.proxyHotSwapTip}
+                    disabled={busy !== null}
+                    onClick={() => onHotSwapDll("proxy")}
+                    className="h-11 shrink-0 rounded-xl border border-purple-500/45 bg-purple-500/15 px-3.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition disabled:opacity-50"
+                  >
+                    ⇄ {t.proxyHotSwapBtn}
+                  </button>
+                )}
+              </div>
+            </div>
 
             <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -775,283 +916,518 @@ export function GamesView({
             </div>
           </div>
 
-          {/* Botón de 1 clic para copiar WINEDLLOVERRIDES */}
-          <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#0c0c0f] py-2 pl-4 pr-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="shrink-0 rounded-md bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                {t.wineCopyLabel}
-              </span>
-              <code className="truncate font-mono text-xs text-cyan-300">
-                {wineOverrideCommand}
-              </code>
+          {/* Guía de comandos y variables de entorno para Steam y Heroic (Linux / Proton) */}
+          <div className="mt-5 rounded-xl border border-zinc-800 bg-[#0c0c0f] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLauncherTab("steam")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    launcherTab === "steam"
+                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                      : "bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200"
+                  }`}
+                >
+                  {t.launcherTabSteam}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLauncherTab("heroic")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    launcherTab === "heroic"
+                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                      : "bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200"
+                  }`}
+                >
+                  {t.launcherTabHeroic}
+                </button>
+              </div>
+              {launcherTab === "heroic" && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyEnvText(
+                      "__all__",
+                      heroicEnvVars.map((e) => `${e.key}=${e.value}`).join("\n")
+                    )
+                  }
+                  className="rounded-lg bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-100 hover:bg-cyan-500/20 hover:text-cyan-200 transition"
+                >
+                  {copiedEnvKey === "__all__" ? t.copied : t.launcherCopyAllEnv}
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              title={t.copyWineOverridesTip(wineOverrideCommand)}
-              onClick={onCopyLaunch}
-              className="shrink-0 rounded-lg bg-zinc-800 px-4 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-cyan-500/20 hover:text-cyan-200 transition"
-            >
-              {copied ? t.copied : t.copy}
-            </button>
+
+            {launcherTab === "steam" ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/80 bg-[#141418] py-2 pl-3.5 pr-2">
+                <code className="truncate font-mono text-xs text-cyan-300">
+                  {steamLaunchCommand}
+                </code>
+                <button
+                  type="button"
+                  title={t.copyWineOverridesTip(steamLaunchCommand)}
+                  onClick={() => onCopyLaunch(steamLaunchCommand)}
+                  className="shrink-0 rounded-lg bg-zinc-800 px-4 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-cyan-500/20 hover:text-cyan-200 transition"
+                >
+                  {copied ? t.copied : t.copy}
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {heroicEnvVars.map((env) => (
+                  <div
+                    key={env.key}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-[#141418] px-3 py-2"
+                  >
+                    <div className="min-w-0 flex items-center gap-1.5 font-mono text-xs">
+                      <span className="font-semibold text-zinc-200 truncate">
+                        {env.key}
+                      </span>
+                      <span className="text-zinc-500">=</span>
+                      <span className="text-cyan-300 truncate">{env.value}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyEnvText(env.key, env.value)}
+                      className="shrink-0 rounded-md bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-cyan-500/20 hover:text-cyan-200 transition"
+                    >
+                      {copiedEnvKey === env.key ? t.copied : t.copy}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 
-        {/* Editor rápido de OptiScaler.ini */}
-        {effectiveIni && (
-          <section className="rounded-2xl border border-zinc-800/90 bg-[#141418]">
-            <button
-              type="button"
-              onClick={() => setIniOpen((o) => !o)}
-              className="flex w-full items-center justify-between px-6 py-4 text-sm font-semibold text-zinc-100 hover:text-white"
-            >
+        {/* Editor rápido de OptiScaler.ini (Perfil Global + Por Juego) */}
+        <section className="rounded-2xl border border-zinc-800/90 bg-[#141418]">
+          <button
+            type="button"
+            onClick={() => setIniOpen((o) => !o)}
+            className="flex w-full items-center justify-between px-6 py-4 text-sm font-semibold text-zinc-100 hover:text-white"
+          >
+            <div className="flex items-center gap-2.5">
               <span>⚙ {t.iniTitle}</span>
-              <span className="text-zinc-500">{iniOpen ? "▾" : "▸"}</span>
-            </button>
-            {iniOpen && (
-              <div className="border-t border-zinc-800/70 px-6 py-5 space-y-5">
-                {/* Selector de presets rápidos para OptiScaler.ini */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mr-1">
-                    {t.iniPresetsLabel}
-                  </span>
+              <span className="rounded-full border border-zinc-700/80 bg-[#0c0c0f] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                {iniScope === "global" ? t.iniScopeGlobal : t.iniScopeGame}
+              </span>
+            </div>
+            <span className="text-zinc-500">{iniOpen ? "▾" : "▸"}</span>
+          </button>
+          {iniOpen && (
+            <div className="border-t border-zinc-800/70 px-6 py-5 space-y-5">
+              {/* Selector de ámbito: Este juego vs Perfil Global / Default */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-[#0c0c0f] p-2.5">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      setIniDraft({
-                        ...effectiveIni,
-                        overlay_menu: true,
-                        show_fps: false,
-                        dxgi_spoof: true,
-                        override_sharpness: true,
-                        sharpness: 0.3,
-                        hdr_enabled: false,
-                        fps_cap: 0,
-                      })
-                    }
-                    className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                    onClick={() => setIniScope("game")}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      iniScope === "game"
+                        ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
                   >
-                    {t.iniPresetQuality}
+                    {t.iniScopeGame}
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      setIniDraft({
-                        ...effectiveIni,
-                        overlay_menu: true,
-                        show_fps: true,
-                        dxgi_spoof: true,
-                        override_sharpness: true,
-                        sharpness: 0.2,
-                        hdr_enabled: false,
-                        fps_cap: 0,
-                      })
-                    }
-                    className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                    onClick={() => setIniScope("global")}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      iniScope === "global"
+                        ? "bg-purple-500/20 text-purple-200 border border-purple-500/40"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
                   >
-                    {t.iniPresetPerfFg}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setIniDraft({
-                        ...effectiveIni,
-                        overlay_menu: true,
-                        show_fps: true,
-                        dxgi_spoof: true,
-                        override_sharpness: false,
-                        sharpness: 0.0,
-                        hdr_enabled: false,
-                        fps_cap: 0,
-                      })
-                    }
-                    className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
-                  >
-                    {t.iniPresetDebug}
+                    {t.iniScopeGlobal}
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={effectiveIni.overlay_menu}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          overlay_menu: e.target.checked,
-                        })
-                      }
-                      className="h-4 w-4 accent-cyan-400 rounded"
-                    />
-                    {t.iniOverlay}
-                  </label>
+                {iniScope === "game" && globalIniConfig && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIniDraft(globalIniConfig);
+                      onSaveIni(globalIniConfig);
+                    }}
+                    className="rounded-lg border border-purple-500/40 bg-purple-500/15 px-3 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition"
+                  >
+                    {t.iniApplyGlobalBtn}
+                  </button>
+                )}
+              </div>
 
-                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={effectiveIni.show_fps}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          show_fps: e.target.checked,
-                        })
-                      }
-                      className="h-4 w-4 accent-cyan-400 rounded"
-                    />
-                    {t.iniShowFps}
-                  </label>
+              {iniScope === "global" ? (
+                <p className="text-xs text-purple-200/80">{t.iniGlobalHint}</p>
+              ) : !iniConfig ? (
+                <p className="text-xs text-zinc-400">{t.iniGameMissingHint}</p>
+              ) : null}
 
-                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={effectiveIni.dxgi_spoof}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          dxgi_spoof: e.target.checked,
-                        })
-                      }
-                      className="h-4 w-4 accent-cyan-400 rounded"
-                    />
-                    {t.iniDxgiSpoof}
-                  </label>
+              {/* Selector de presets rápidos para OptiScaler.ini */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400 mr-1">
+                  {t.iniPresetsLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveIniDraft({
+                      ...activeIni,
+                      overlay_menu: true,
+                      show_fps: false,
+                      dxgi_spoof: true,
+                      streamline_spoofing: true,
+                      load_asi_plugins: true,
+                      dx12_upscaler: "xess",
+                      fg_type: "nofg",
+                      override_sharpness: true,
+                      sharpness: 0.3,
+                      hdr_enabled: false,
+                      fps_cap: 0,
+                    })
+                  }
+                  className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                >
+                  {t.iniPresetQuality}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveIniDraft({
+                      ...activeIni,
+                      overlay_menu: true,
+                      show_fps: true,
+                      dxgi_spoof: true,
+                      streamline_spoofing: true,
+                      load_asi_plugins: true,
+                      dx12_upscaler: "fsr31",
+                      fg_type: "nukems",
+                      override_sharpness: true,
+                      sharpness: 0.2,
+                      hdr_enabled: false,
+                      fps_cap: 0,
+                    })
+                  }
+                  className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                >
+                  {t.iniPresetPerfFg}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveIniDraft({
+                      ...activeIni,
+                      overlay_menu: true,
+                      show_fps: true,
+                      dxgi_spoof: true,
+                      streamline_spoofing: true,
+                      load_asi_plugins: true,
+                      dx12_upscaler: "auto",
+                      fg_type: "auto",
+                      override_sharpness: false,
+                      sharpness: 0.0,
+                      hdr_enabled: false,
+                      fps_cap: 0,
+                    })
+                  }
+                  className="rounded-lg border border-zinc-700/90 bg-[#0c0c0f] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                >
+                  {t.iniPresetDebug}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveIniDraft({
+                      ...activeIni,
+                      overlay_menu: true,
+                      show_fps: true,
+                      dxgi_spoof: true,
+                      streamline_spoofing: true,
+                      load_asi_plugins: true,
+                      dx12_upscaler: "dlss",
+                      fg_type: "nukems",
+                      override_sharpness: false,
+                      sharpness: 0.0,
+                      hdr_enabled: false,
+                      fps_cap: 0,
+                    })
+                  }
+                  className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/70 hover:bg-cyan-500/20 transition"
+                >
+                  {t.iniPresetMfgUnlocker}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveIniDraft({
+                      ...activeIni,
+                      overlay_menu: true,
+                      show_fps: false,
+                      dxgi_spoof: false,
+                      streamline_spoofing: false,
+                      load_asi_plugins: true,
+                      dx12_upscaler: "dlss",
+                      fg_type: "nofg",
+                      override_sharpness: true,
+                      sharpness: 0.25,
+                      hdr_enabled: false,
+                      fps_cap: 0,
+                    })
+                  }
+                  className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/70 hover:bg-cyan-500/20 transition"
+                >
+                  {t.iniPresetUpscalerDlss}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveIniDraft({
+                      ...activeIni,
+                      overlay_menu: true,
+                      show_fps: true,
+                      dxgi_spoof: true,
+                      streamline_spoofing: true,
+                      load_asi_plugins: true,
+                      dx12_upscaler: "dlss",
+                      fg_type: "nukems",
+                      override_sharpness: false,
+                      sharpness: 0.0,
+                      hdr_enabled: false,
+                      fps_cap: 0,
+                    })
+                  }
+                  className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/70 hover:bg-cyan-500/20 transition"
+                >
+                  {t.iniPresetStreamlineDlss}
+                </button>
+              </div>
 
-                  <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={effectiveIni.hdr_enabled}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          hdr_enabled: e.target.checked,
-                        })
-                      }
-                      className="h-4 w-4 accent-cyan-400 rounded"
-                    />
-                    {t.iniHdr}
-                  </label>
+              {/* Checkboxes */}
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeIni.overlay_menu}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        overlay_menu: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 shrink-0"
+                  />
+                  {t.iniOverlay}
+                </label>
+
+                <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeIni.show_fps}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        show_fps: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 shrink-0"
+                  />
+                  {t.iniShowFps}
+                </label>
+
+                <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeIni.dxgi_spoof}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        dxgi_spoof: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 shrink-0"
+                  />
+                  {t.iniDxgiSpoof}
+                </label>
+
+                <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeIni.streamline_spoofing}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        streamline_spoofing: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 shrink-0"
+                  />
+                  {t.iniStreamlineSpoof}
+                </label>
+
+                <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeIni.load_asi_plugins}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        load_asi_plugins: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 shrink-0"
+                  />
+                  {t.iniLoadAsiPlugins}
+                </label>
+
+                <label className="flex items-center gap-2.5 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeIni.hdr_enabled}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        hdr_enabled: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 shrink-0"
+                  />
+                  {t.iniHdr}
+                </label>
+              </div>
+
+              {/* Upscaler & Frame Gen selectors */}
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  <span>{t.iniDx12Upscaler}</span>
+                  <DarkSelect
+                    ariaLabel={t.iniDx12Upscaler}
+                    value={activeIni.dx12_upscaler || "auto"}
+                    onChange={(val) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        dx12_upscaler: val,
+                      })
+                    }
+                    options={DX12_UPSCALERS}
+                    className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100 focus:border-cyan-500/60"
+                  />
                 </div>
 
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-                  <div className="flex flex-col gap-2 text-xs text-zinc-400">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={effectiveIni.override_sharpness}
-                          onChange={(e) =>
-                            setIniDraft({
-                              ...effectiveIni,
-                              override_sharpness: e.target.checked,
-                            })
-                          }
-                          className="h-3.5 w-3.5 accent-cyan-400 rounded"
-                        />
-                        {t.iniSharpnessToggle}
-                      </label>
-                      <span className="font-mono text-xs text-cyan-300">
-                        {effectiveIni.sharpness.toFixed(2)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      disabled={!effectiveIni.override_sharpness}
-                      value={effectiveIni.sharpness}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          sharpness: Number(e.target.value),
-                        })
-                      }
-                      className="h-10 w-full accent-cyan-400 disabled:opacity-40"
-                    />
+                <div className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  <span>{t.iniFgType}</span>
+                  <DarkSelect
+                    ariaLabel={t.iniFgType}
+                    value={activeIni.fg_type || "auto"}
+                    onChange={(val) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        fg_type: val,
+                      })
+                    }
+                    options={FG_TYPES}
+                    className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100 focus:border-cyan-500/60"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+                <div className="flex flex-col gap-2 text-xs text-zinc-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activeIni.override_sharpness}
+                        onChange={(e) =>
+                          setActiveIniDraft({
+                            ...activeIni,
+                            override_sharpness: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 shrink-0"
+                      />
+                      {t.iniSharpnessToggle}
+                    </label>
+                    <span className="font-mono text-xs text-cyan-300">
+                      {activeIni.sharpness.toFixed(2)}
+                    </span>
                   </div>
-
-                  <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
-                    {t.iniMenuKey}
-                    <select
-                      value={effectiveIni.shortcut_key}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          shortcut_key: e.target.value,
-                        })
-                      }
-                      className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100"
-                    >
-                      {MENU_KEYS.map((k) => (
-                        <option key={k.value} value={k.value}>
-                          {k.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
-                    {t.iniFpsCap}
-                    <input
-                      type="number"
-                      min={0}
-                      max={1000}
-                      value={effectiveIni.fps_cap}
-                      onChange={(e) =>
-                        setIniDraft({
-                          ...effectiveIni,
-                          fps_cap: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm font-mono text-zinc-100"
-                    />
-                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={!activeIni.override_sharpness}
+                    value={activeIni.sharpness}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        sharpness: Number(e.target.value),
+                      })
+                    }
+                    className="h-10 w-full accent-cyan-400 disabled:opacity-40"
+                  />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/70 pt-4">
-                  {/* Presets guardados por el usuario */}
-                  <div className="flex-1 min-w-[260px] space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-purple-300/90">
-                        {t.iniSavedPresetsLabel}
+                <div className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  <span>{t.iniMenuKey}</span>
+                  <DarkSelect
+                    ariaLabel={t.iniMenuKey}
+                    value={activeIni.shortcut_key}
+                    onChange={(val) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        shortcut_key: val,
+                      })
+                    }
+                    options={MENU_KEYS}
+                    className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm text-zinc-100 focus:border-cyan-500/60"
+                  />
+                </div>
+
+                <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  {t.iniFpsCap}
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={activeIni.fps_cap}
+                    onChange={(e) =>
+                      setActiveIniDraft({
+                        ...activeIni,
+                        fps_cap: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="h-10 rounded-xl border border-zinc-700 bg-[#0c0c0f] px-3 text-sm font-mono text-zinc-100"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/70 pt-4">
+                {/* Presets guardados por el usuario */}
+                <div className="flex-1 min-w-[260px] space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-purple-300/90">
+                      {t.iniSavedPresetsLabel}
+                    </span>
+                    {iniPresets.length === 0 ? (
+                      <span className="text-xs text-zinc-500">
+                        {t.iniSavedPresetsEmpty}
                       </span>
-                      {iniPresets.length === 0 ? (
-                        <span className="text-xs text-zinc-500">
-                          {t.iniSavedPresetsEmpty}
-                        </span>
-                      ) : (
-                        iniPresets.map((preset) =>
-                          renamingId === preset.id ? (
-                            <div
-                              key={preset.id}
-                              className="inline-flex items-center gap-1 rounded-lg border border-purple-500/50 bg-[#0c0c0f] px-2 py-1"
-                            >
-                              <input
-                                type="text"
-                                value={renameDraft}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" && renameDraft.trim()) {
-                                    void onRenameIniPreset(
-                                      preset.id,
-                                      renameDraft.trim()
-                                    )
-                                      .then(() => {
-                                        setRenamingId(null);
-                                        setPresetError(null);
-                                      })
-                                      .catch((err) => setPresetError(String(err)));
-                                  } else if (e.key === "Escape") {
-                                    setRenamingId(null);
-                                  }
-                                }}
-                                autoFocus
-                                className="w-28 bg-transparent text-xs text-zinc-100 outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!renameDraft.trim()) return;
+                    ) : (
+                      iniPresets.map((preset) =>
+                        renamingId === preset.id ? (
+                          <div
+                            key={preset.id}
+                            className="inline-flex items-center gap-1 rounded-lg border border-purple-500/50 bg-[#0c0c0f] px-2 py-1"
+                          >
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && renameDraft.trim()) {
                                   void onRenameIniPreset(
                                     preset.id,
                                     renameDraft.trim()
@@ -1061,123 +1437,157 @@ export function GamesView({
                                       setPresetError(null);
                                     })
                                     .catch((err) => setPresetError(String(err)));
-                                }}
-                                className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-purple-300 hover:bg-purple-500/20"
-                              >
-                                {t.iniRenameConfirm}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setRenamingId(null)}
-                                className="rounded px-1 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
-                              >
-                                ×
-                              </button>
-                            </div>
-                          ) : (
-                            <div
-                              key={preset.id}
-                              className="inline-flex items-center rounded-lg border border-purple-500/35 bg-purple-500/10 overflow-hidden"
+                                } else if (e.key === "Escape") {
+                                  setRenamingId(null);
+                                }
+                              }}
+                              autoFocus
+                              className="w-28 bg-transparent text-xs text-zinc-100 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!renameDraft.trim()) return;
+                                void onRenameIniPreset(
+                                  preset.id,
+                                  renameDraft.trim()
+                                )
+                                  .then(() => {
+                                    setRenamingId(null);
+                                    setPresetError(null);
+                                  })
+                                  .catch((err) => setPresetError(String(err)));
+                              }}
+                              className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-purple-300 hover:bg-purple-500/20"
                             >
-                              <button
-                                type="button"
-                                title={t.iniApplyPresetTip}
-                                onClick={() => {
-                                  setIniDraft(preset.config);
-                                  onSaveIni(preset.config);
-                                }}
-                                className="px-2.5 py-1 text-xs font-semibold text-purple-200 hover:bg-purple-500/20 transition"
-                              >
-                                {preset.name}
-                              </button>
-                              <button
-                                type="button"
-                                title={t.iniRenamePresetTip}
-                                onClick={() => {
-                                  setRenamingId(preset.id);
-                                  setRenameDraft(preset.name);
-                                }}
-                                className="px-1.5 py-1 text-[11px] text-purple-300/70 hover:bg-purple-500/20 hover:text-purple-100 transition"
-                              >
-                                ✎
-                              </button>
-                              <button
-                                type="button"
-                                title={t.iniDeletePresetTip}
-                                onClick={() => void onDeleteIniPreset(preset.id)}
-                                className="px-1.5 py-1 text-xs text-zinc-400 hover:bg-red-500/20 hover:text-red-300 transition"
-                              >
-                                ×
-                              </button>
-                            </div>
-                          )
+                              {t.iniRenameConfirm}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingId(null)}
+                              className="rounded px-1 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            key={preset.id}
+                            className="inline-flex items-center rounded-lg border border-purple-500/35 bg-purple-500/10 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              title={t.iniApplyPresetTip}
+                              onClick={() => {
+                                const merged = {
+                                  ...DEFAULT_QUICK_INI,
+                                  ...preset.config,
+                                };
+                                setActiveIniDraft(merged);
+                                if (iniScope === "global") {
+                                  onSaveGlobalIni(merged);
+                                } else {
+                                  onSaveIni(merged);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-xs font-semibold text-purple-200 hover:bg-purple-500/20 transition"
+                            >
+                              {preset.name}
+                            </button>
+                            <button
+                              type="button"
+                              title={t.iniRenamePresetTip}
+                              onClick={() => {
+                                setRenamingId(preset.id);
+                                setRenameDraft(preset.name);
+                              }}
+                              className="px-1.5 py-1 text-[11px] text-purple-300/70 hover:bg-purple-500/20 hover:text-purple-100 transition"
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              title={t.iniDeletePresetTip}
+                              onClick={() => void onDeleteIniPreset(preset.id)}
+                              className="px-1.5 py-1 text-xs text-zinc-400 hover:bg-red-500/20 hover:text-red-300 transition"
+                            >
+                              ×
+                            </button>
+                          </div>
                         )
-                      )}
-                    </div>
+                      )
+                    )}
+                  </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={newPresetName}
-                        onChange={(e) => {
-                          setNewPresetName(e.target.value);
-                          setPresetError(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && newPresetName.trim()) {
-                            void onSaveIniPreset(
-                              newPresetName.trim(),
-                              effectiveIni
-                            )
-                              .then(() => {
-                                setNewPresetName("");
-                                setPresetError(null);
-                              })
-                              .catch((err) => setPresetError(String(err)));
-                          }
-                        }}
-                        placeholder={t.iniSavePresetPlaceholder}
-                        className="h-9 w-64 max-w-full rounded-xl border border-zinc-700/90 bg-[#0c0c0f] px-3 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-500/60"
-                      />
-                      <button
-                        type="button"
-                        disabled={!newPresetName.trim()}
-                        onClick={() => {
-                          void onSaveIniPreset(
-                            newPresetName.trim(),
-                            effectiveIni
-                          )
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={newPresetName}
+                      onChange={(e) => {
+                        setNewPresetName(e.target.value);
+                        setPresetError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && newPresetName.trim()) {
+                          void onSaveIniPreset(newPresetName.trim(), activeIni)
                             .then(() => {
                               setNewPresetName("");
                               setPresetError(null);
                             })
                             .catch((err) => setPresetError(String(err)));
-                        }}
-                        className="h-9 rounded-xl border border-purple-500/45 bg-purple-500/15 px-3.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition disabled:opacity-40"
-                      >
-                        {t.iniSavePresetBtn}
-                      </button>
-                      {presetError && (
-                        <span className="text-xs text-red-400">{presetError}</span>
-                      )}
-                    </div>
+                        }
+                      }}
+                      placeholder={t.iniSavePresetPlaceholder}
+                      className="h-9 w-64 max-w-full rounded-xl border border-zinc-700/90 bg-[#0c0c0f] px-3 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-500/60"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newPresetName.trim()}
+                      onClick={() => {
+                        void onSaveIniPreset(newPresetName.trim(), activeIni)
+                          .then(() => {
+                            setNewPresetName("");
+                            setPresetError(null);
+                          })
+                          .catch((err) => setPresetError(String(err)));
+                      }}
+                      className="h-9 rounded-xl border border-purple-500/45 bg-purple-500/15 px-3.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition disabled:opacity-40"
+                    >
+                      {t.iniSavePresetBtn}
+                    </button>
+                    {presetError && (
+                      <span className="text-xs text-red-400">{presetError}</span>
+                    )}
                   </div>
+                </div>
 
+                {iniScope === "global" ? (
                   <button
                     type="button"
                     onClick={() => {
-                      onSaveIni(effectiveIni);
+                      onSaveGlobalIni(activeIni);
+                      setGlobalIniDraft(null);
+                    }}
+                    className="shrink-0 rounded-xl bg-purple-500/15 border border-purple-500/45 px-5 py-2.5 text-sm font-semibold text-purple-200 hover:bg-purple-500/25 transition"
+                  >
+                    {globalIniSaved ? `✓ ${t.iniSaved}` : t.iniSaveGlobal}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSaveIni(activeIni);
                       setIniDraft(null);
                     }}
                     className="shrink-0 rounded-xl bg-cyan-500/15 border border-cyan-500/45 px-5 py-2.5 text-sm font-semibold text-cyan-300 hover:bg-cyan-500/25 transition"
                   >
                     {iniSaved ? `✓ ${t.iniSaved}` : t.iniSave}
                   </button>
-                </div>
+                )}
               </div>
-            )}
-          </section>
-        )}
+            </div>
+          )}
+        </section>
 
         {/* Selector de versiones de DLLs de upscalers por juego (Pruebas A/B) */}
         <section className="rounded-2xl border border-zinc-800/90 bg-[#141418]">
@@ -1233,24 +1643,27 @@ export function GamesView({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <select
-                            value={selectedId}
-                            disabled={busy !== null}
-                            onChange={(e) =>
-                              void onSelectGameDllOverride(
-                                slot.kind,
-                                e.target.value || null
-                              )
-                            }
-                            className="h-9 min-w-[220px] rounded-lg border border-zinc-700/90 bg-[#141418] px-3 text-xs text-zinc-100 outline-none focus:border-purple-500/60"
-                          >
-                            <option value="">{t.dllDefaultGlobal}</option>
-                            {versions.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                {v.label} ({formatMb(v.size_bytes)})
-                              </option>
-                            ))}
-                          </select>
+                          <div className="min-w-[220px]">
+                            <DarkSelect
+                              ariaLabel={slot.title}
+                              value={selectedId}
+                              disabled={busy !== null}
+                              onChange={(val) =>
+                                void onSelectGameDllOverride(
+                                  slot.kind,
+                                  val || null
+                                )
+                              }
+                              options={[
+                                { value: "", label: t.dllDefaultGlobal },
+                                ...versions.map((v) => ({
+                                  value: v.id,
+                                  label: `${v.label} (${formatMb(v.size_bytes)})`,
+                                })),
+                              ]}
+                              className="h-9 rounded-lg border border-zinc-700/90 bg-[#141418] px-3 text-xs text-zinc-100 focus:border-purple-500/60"
+                            />
+                          </div>
 
                           {selectedEntry && (
                             <button
@@ -1261,6 +1674,18 @@ export function GamesView({
                               className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-[#141418] text-zinc-400 hover:border-red-500/50 hover:text-red-300 transition"
                             >
                               <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {installed && (
+                            <button
+                              type="button"
+                              title={t.dllHotSwapTip}
+                              disabled={busy !== null}
+                              onClick={() => onHotSwapDll(slot.kind)}
+                              className="h-9 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 transition disabled:opacity-50"
+                            >
+                              ⇄ {t.dllHotSwapBtn}
                             </button>
                           )}
 
@@ -1388,7 +1813,7 @@ export function GamesView({
                         checked={checked}
                         disabled={locked || busy !== null}
                         onChange={() => onToggleInstallId(comp.id)}
-                        className="h-4 w-4 shrink-0 accent-cyan-400 rounded"
+                        className="h-[18px] w-[18px] shrink-0"
                       />
                       <div className="min-w-0">
                         <div className="truncate text-[15px] font-medium text-zinc-100">
@@ -1437,8 +1862,8 @@ export function GamesView({
         <div className="flex shrink-0 items-center gap-2.5">
           <button
             type="button"
-            title={t.copyWineOverridesTip(wineOverrideCommand)}
-            onClick={onCopyLaunch}
+            title={t.copyWineOverridesTip(steamLaunchCommand)}
+            onClick={() => onCopyLaunch(steamLaunchCommand)}
             className="rounded-xl border border-zinc-700/90 bg-[#141418] px-3.5 py-3 text-xs font-semibold text-zinc-300 hover:border-cyan-500/45 hover:text-cyan-300 transition"
           >
             {copied ? `✓ ${t.copied}` : t.copyWineOverridesBtn}

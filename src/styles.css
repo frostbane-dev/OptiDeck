@@ -3,14 +3,72 @@
 @tailwind utilities;
 
 @layer base {
+  :root,
   html {
     font-size: 16px;
+    color-scheme: dark;
   }
 
   body {
     user-select: none;
     background-color: #0c0c0f;
+    color: #f4f4f5;
     -webkit-font-smoothing: antialiased;
+  }
+
+  select {
+    color-scheme: dark;
+    background-color: #0c0c0f;
+    color: #f4f4f5;
+  }
+
+  select option,
+  select optgroup {
+    background-color: #141418;
+    color: #f4f4f5;
+  }
+
+  input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    vertical-align: middle;
+    margin: 0;
+    border: 1.5px solid #52525b;
+    border-radius: 0.3rem;
+    background-color: #0c0c0f;
+    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+    cursor: pointer;
+  }
+
+  input[type="checkbox"]::before {
+    content: "";
+    width: 0.62em;
+    height: 0.62em;
+    transform: scale(0);
+    transition: transform 110ms ease-in-out;
+    background-color: #09090b;
+    clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  }
+
+  input[type="checkbox"]:checked {
+    background-color: #22d3ee;
+    border-color: #22d3ee;
+  }
+
+  input[type="checkbox"]:checked::before {
+    transform: scale(1);
+  }
+
+  input[type="checkbox"]:focus-visible {
+    outline: 2px solid rgba(34, 211, 238, 0.55);
+    outline-offset: 1px;
+  }
+
+  input[type="checkbox"]:disabled {
+    cursor: default;
+    opacity: 0.55;
   }
 
   ::-webkit-scrollbar {

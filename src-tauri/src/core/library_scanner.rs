@@ -820,6 +820,236 @@ pub fn parse_lutris_game_yml(raw: &str, file_stem: &str) -> Option<DiscoveredGam
     })
 }
 
+// ============================================================================
+// HEROIC READ-ONLY NVAPI / WINE PREFIX CHECK (LINUX ONLY)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeroicNvapiCheck {
+    pub is_heroic_game: bool,
+    pub app_name: Option<String>,
+    pub missing_auto_install_nvapi: bool,
+    pub missing_nvapi64_dll: bool,
+    pub wine_prefix: Option<String>,
+}
+
+/// Read-only check for Heroic Games Launcher on Linux.
+/// Never writes to or modifies any Heroic config or Wine prefix files.
+#[cfg(target_os = "linux")]
+pub fn check_heroic_nvapi_readonly(game_root: &Path) -> Option<HeroicNvapiCheck> {
+    for root in detect_heroic_roots() {
+        if let Some(check) = check_heroic_nvapi_in_root(&root, game_root) {
+            return Some(check);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn check_heroic_nvapi_readonly(_game_root: &Path) -> Option<HeroicNvapiCheck> {
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn paths_match_or_contain(a: &Path, b: &Path) -> bool {
+    let ka = normalize_path_key(a);
+    let kb = normalize_path_key(b);
+    if ka.is_empty() || kb.is_empty() {
+        return false;
+    }
+    ka == kb
+        || ka.starts_with(&format!("{kb}/"))
+        || kb.starts_with(&format!("{ka}/"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn expand_tilde_path(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    PathBuf::from(raw)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn has_nvapi64_in_prefix(prefix: &Path) -> bool {
+    let candidates = [
+        prefix.join("drive_c").join("windows").join("system32"),
+        prefix
+            .join("pfx")
+            .join("drive_c")
+            .join("windows")
+            .join("system32"),
+    ];
+    for sys32 in candidates {
+        let Ok(entries) = std::fs::read_dir(&sys32) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("nvapi64.dll")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn find_heroic_app_name_in_root(heroic_root: &Path, game_root: &Path) -> Option<String> {
+    // 1. Epic games via Legendary
+    let legendary_installed = heroic_root
+        .join("legendaryConfig")
+        .join("legendary")
+        .join("installed.json");
+    if let Ok(raw) = std::fs::read_to_string(&legendary_installed) {
+        for g in parse_heroic_legendary_installed(&raw) {
+            if paths_match_or_contain(&g.install_dir, game_root) {
+                if let Some(id) = g.app_id {
+                    return Some(id);
+                }
+            }
+        }
+    }
+
+    // 2. GOG games via Heroic
+    let gog_installed = heroic_root.join("gog_store").join("installed.json");
+    if let Ok(raw) = std::fs::read_to_string(&gog_installed) {
+        let titles = load_heroic_gog_titles(&heroic_root.join("store_cache").join("gog_library.json"));
+        for g in parse_heroic_gog_installed(&raw, &titles) {
+            if paths_match_or_contain(&g.install_dir, game_root) {
+                if let Some(id) = g.app_id {
+                    return Some(id);
+                }
+            }
+        }
+    }
+
+    // 3. Sideloaded apps
+    let sideload = heroic_root.join("sideload_apps").join("library.json");
+    if let Ok(raw) = std::fs::read_to_string(&sideload) {
+        for g in parse_heroic_sideload_library(&raw) {
+            if paths_match_or_contain(&g.install_dir, game_root) {
+                if let Some(id) = g.app_id {
+                    return Some(id);
+                }
+            }
+        }
+    }
+
+    // 4. Fallback: scan GamesConfig/*.json for any entry whose title/folder matches the game folder name
+    let folder_name = game_root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let games_config_dir = heroic_root.join("GamesConfig");
+    if !folder_name.is_empty() && games_config_dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&games_config_dir) {
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if stem.eq_ignore_ascii_case(&folder_name) {
+                    return Some(stem.to_string());
+                }
+                if let Ok(raw) = std::fs::read_to_string(&path) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        let section = val.get(stem).unwrap_or(&val);
+                        if let Some(prefix_str) =
+                            section.get("winePrefix").and_then(|v| v.as_str())
+                        {
+                            let prefix_folder = Path::new(prefix_str)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .map(|s| s.to_ascii_lowercase())
+                                .unwrap_or_default();
+                            if !prefix_folder.is_empty() && prefix_folder == folder_name {
+                                return Some(stem.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn check_heroic_nvapi_in_root(heroic_root: &Path, game_root: &Path) -> Option<HeroicNvapiCheck> {
+    let app_name = find_heroic_app_name_in_root(heroic_root, game_root)?;
+
+    // Read global defaultSettings from Heroic's config.json (read-only)
+    let default_settings = std::fs::read_to_string(heroic_root.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("defaultSettings").cloned());
+
+    // Read per-game GamesConfig/<app_name>.json (read-only)
+    let game_cfg_path = heroic_root
+        .join("GamesConfig")
+        .join(format!("{app_name}.json"));
+    let game_section = std::fs::read_to_string(&game_cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .map(|val| val.get(&app_name).cloned().unwrap_or(val));
+
+    let auto_install_nvapi = game_section
+        .as_ref()
+        .and_then(|s| s.get("autoInstallDxvkNvapi"))
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            default_settings
+                .as_ref()
+                .and_then(|s| s.get("autoInstallDxvkNvapi"))
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(false);
+
+    let wine_prefix_str = game_section
+        .as_ref()
+        .and_then(|s| s.get("winePrefix"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            default_settings
+                .as_ref()
+                .and_then(|s| s.get("winePrefix"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        });
+
+    let missing_nvapi64_dll = match &wine_prefix_str {
+        Some(prefix_raw) => {
+            let prefix_path = expand_tilde_path(prefix_raw);
+            !has_nvapi64_in_prefix(&prefix_path)
+        }
+        None => true,
+    };
+
+    Some(HeroicNvapiCheck {
+        is_heroic_game: true,
+        app_name: Some(app_name),
+        missing_auto_install_nvapi: !auto_install_nvapi,
+        missing_nvapi64_dll,
+        wine_prefix: wine_prefix_str,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,5 +1115,75 @@ mod tests {
         let lg = parse_lutris_game_yml(lutris, "the-witcher-3-1712345678").unwrap();
         assert_eq!(lg.name, "The Witcher 3");
         assert_eq!(lg.install_dir, PathBuf::from("/games/witcher3"));
+    }
+
+    #[test]
+    fn heroic_nvapi_readonly_check_detects_missing_and_present() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("optideck_heroic_check_{nanos}"));
+        let heroic = root.join("heroic");
+        let game_dir = root.join("Games").join("Resonance");
+        let prefix = root.join("Prefixes").join("Resonance");
+        let sys32 = prefix.join("drive_c").join("windows").join("system32");
+
+        std::fs::create_dir_all(heroic.join("sideload_apps")).unwrap();
+        std::fs::create_dir_all(heroic.join("GamesConfig")).unwrap();
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::create_dir_all(&sys32).unwrap();
+
+        let sideload_json = serde_json::json!({
+            "games": [{
+                "app_name": "res123",
+                "title": "Resonance",
+                "folder_name": game_dir.to_string_lossy()
+            }]
+        });
+        std::fs::write(
+            heroic.join("sideload_apps").join("library.json"),
+            sideload_json.to_string(),
+        )
+        .unwrap();
+
+        // Case 1: missing autoInstallDxvkNvapi & missing nvapi64.dll
+        let cfg_missing = serde_json::json!({
+            "res123": {
+                "autoInstallDxvkNvapi": false,
+                "winePrefix": prefix.to_string_lossy()
+            }
+        });
+        std::fs::write(
+            heroic.join("GamesConfig").join("res123.json"),
+            cfg_missing.to_string(),
+        )
+        .unwrap();
+
+        let check1 = check_heroic_nvapi_in_root(&heroic, &game_dir).unwrap();
+        assert!(check1.is_heroic_game);
+        assert!(check1.missing_auto_install_nvapi);
+        assert!(check1.missing_nvapi64_dll);
+
+        // Case 2: enabled autoInstallDxvkNvapi & nvapi64.dll present
+        let cfg_ok = serde_json::json!({
+            "res123": {
+                "autoInstallDxvkNvapi": true,
+                "winePrefix": prefix.to_string_lossy()
+            }
+        });
+        std::fs::write(
+            heroic.join("GamesConfig").join("res123.json"),
+            cfg_ok.to_string(),
+        )
+        .unwrap();
+        std::fs::write(sys32.join("nvapi64.dll"), b"FAKE_NVAPI").unwrap();
+
+        let check2 = check_heroic_nvapi_in_root(&heroic, &game_dir).unwrap();
+        assert!(check2.is_heroic_game);
+        assert!(!check2.missing_auto_install_nvapi);
+        assert!(!check2.missing_nvapi64_dll);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

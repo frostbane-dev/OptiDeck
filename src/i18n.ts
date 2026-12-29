@@ -211,15 +211,55 @@ export const STRINGS = {
       `Copiar comando para Steam / Heroic en Linux: ${cmd}`,
     copy: "Copiar",
     copied: "¡Copiado!",
+    linuxLaunchDisabledLabel: "Lanzar desde launcher",
+    linuxLaunchDisabledTip:
+      "En Linux, lanza el juego desde Steam, Heroic o Lutris para que Proton/Wine aplique las variables de entorno.",
+    linuxLaunchBanner:
+      "En Linux, lanza el juego directamente desde su launcher (Steam, Heroic o Lutris) usando los comandos o variables de entorno mostrados abajo.",
+    launcherEnvGuideTitle: "Comandos y variables para Linux / Proton",
+    launcherTabSteam: "Steam (Launch Options)",
+    launcherTabHeroic: "Heroic Games Launcher (Env Vars)",
+    launcherCopyAllEnv: "Copiar todas",
+    heroicNvapiWarnTitle: "Heroic Games Launcher: falta soporte DXVK-NVAPI / DLSS",
+    heroicNvapiWarnBoth:
+      "Comprobación en solo lectura: falta activar 'autoInstallDxvkNvapi' en los ajustes de Heroic y no se encontró nvapi64.dll en el prefijo Wine. Activa DXVK-NVAPI en los ajustes del juego dentro de Heroic para que DLSS/NVAPI funcione.",
+    heroicNvapiWarnConfig:
+      "Comprobación en solo lectura: 'autoInstallDxvkNvapi' no está activado en los ajustes de Heroic para este juego. Actívalo en Heroic para asegurar soporte completo de DLSS/NVAPI.",
+    heroicNvapiWarnDll:
+      "Comprobación en solo lectura: no se encontró nvapi64.dll en drive_c/windows/system32 del prefijo Wine. Activa 'Auto Install/Update DXVK-NVAPI' en Heroic y abre el juego una vez para instalarlo.",
+    proxyHotSwapBadge: "Hot-swap activo",
+    proxyHotSwapBtn: "Hot-swap .dll…",
+    proxyHotSwapTip:
+      "Reemplaza el binario del Proxy DLL directamente en la carpeta del juego sin desinstalar ni tocar el backup original.",
+    dllHotSwapBtn: "Hot-swap .dll…",
+    dllHotSwapTip:
+      "Reemplaza esta DLL directamente en la carpeta del juego sin desinstalar ni sobrescribir el backup limpio.",
+    dllHotSwappedNotice: (name: string) =>
+      `✓ Hot-swap completado: ${name} (sin reinstalar)`,
 
     iniTitle: "Editor rápido de OptiScaler.ini",
+    iniScopeGame: "Este juego (OptiScaler.ini)",
+    iniScopeGlobal: "Perfil Global / Default",
+    iniGlobalHint:
+      "Este perfil global se aplicará automáticamente a cada nueva instalación de OptiScaler.",
+    iniGameMissingHint:
+      "Aún no existe OptiScaler.ini en este juego. Puedes editar y guardar el Perfil Global o crear el archivo al guardar.",
+    iniApplyGlobalBtn: "Aplicar global a este juego",
+    iniSaveGlobal: "Guardar perfil global",
     iniPresetsLabel: "Presets INI:",
     iniPresetQuality: "Calidad",
     iniPresetPerfFg: "Rendimiento FG",
     iniPresetDebug: "Debug / Benchmark",
+    iniPresetMfgUnlocker: "MFG Unlocker",
+    iniPresetUpscalerDlss: "Upscaler DLSS",
+    iniPresetStreamlineDlss: "Streamline DLSS",
     iniOverlay: "Overlay Menu",
     iniShowFps: "Mostrar FPS (ShowFps)",
     iniDxgiSpoof: "DXGI Spoof",
+    iniStreamlineSpoof: "Streamline Spoofing",
+    iniLoadAsiPlugins: "Cargar plugins ASI",
+    iniDx12Upscaler: "DX12 Upscaler",
+    iniFgType: "Frame Gen (FGType)",
     iniHdr: "HDR",
     iniSharpnessToggle: "Nitidez (Sharpness)",
     iniMenuKey: "Tecla de menú",
@@ -236,9 +276,9 @@ export const STRINGS = {
     iniRenameConfirm: "OK",
     iniRenameCancel: "Cancelar",
 
-    dllSelectorTitle: "Selector de versiones de DLLs (Pruebas A/B)",
+    dllSelectorTitle: "Selector de versiones de DLLs y Hot-Swap (Pruebas A/B)",
     dllSelectorSubtitle:
-      "Almacena varias versiones locales y elige cuál inyectar en este juego sin sobreescribir la caché global.",
+      "Almacena varias versiones locales o haz hot-swap directo de una .dll en el juego instalado sin desinstalar ni tocar el backup limpio.",
     dllDefaultGlobal: "Por defecto (caché global)",
     dllAddVersionBtn: "+ Añadir .dll",
     dllLabelPrompt: "Etiqueta de versión (ej. 3.7.20):",
@@ -520,15 +560,55 @@ export const STRINGS = {
       `Copy launch command for Steam / Heroic on Linux: ${cmd}`,
     copy: "Copy",
     copied: "Copied!",
+    linuxLaunchDisabledLabel: "Launch via launcher",
+    linuxLaunchDisabledTip:
+      "On Linux, launch the game from Steam, Heroic, or Lutris so Proton/Wine applies the environment variables.",
+    linuxLaunchBanner:
+      "On Linux, launch the game directly from its launcher (Steam, Heroic, or Lutris) using the launch options or environment variables shown below.",
+    launcherEnvGuideTitle: "Linux / Proton Launch Commands & Environment Variables",
+    launcherTabSteam: "Steam (Launch Options)",
+    launcherTabHeroic: "Heroic Games Launcher (Env Vars)",
+    launcherCopyAllEnv: "Copy all",
+    heroicNvapiWarnTitle: "Heroic Games Launcher: DXVK-NVAPI / DLSS support missing",
+    heroicNvapiWarnBoth:
+      "Read-only check: 'autoInstallDxvkNvapi' is not enabled in Heroic settings and nvapi64.dll was not found in the Wine prefix. Enable DXVK-NVAPI in Heroic's game settings for DLSS/NVAPI to work.",
+    heroicNvapiWarnConfig:
+      "Read-only check: 'autoInstallDxvkNvapi' is not enabled in Heroic settings for this game. Enable it in Heroic for full DLSS/NVAPI support.",
+    heroicNvapiWarnDll:
+      "Read-only check: nvapi64.dll was not found in drive_c/windows/system32 of the Wine prefix. Enable 'Auto Install/Update DXVK-NVAPI' in Heroic and launch the game once.",
+    proxyHotSwapBadge: "Hot-swap ready",
+    proxyHotSwapBtn: "Hot-swap .dll…",
+    proxyHotSwapTip:
+      "Replace the Proxy DLL binary directly in the game folder without uninstalling or touching the original backup.",
+    dllHotSwapBtn: "Hot-swap .dll…",
+    dllHotSwapTip:
+      "Replace this DLL directly in the game folder without uninstalling or overwriting the clean backup.",
+    dllHotSwappedNotice: (name: string) =>
+      `✓ Hot-swap complete: ${name} (no reinstall needed)`,
 
     iniTitle: "Quick OptiScaler.ini Editor",
+    iniScopeGame: "This Game (OptiScaler.ini)",
+    iniScopeGlobal: "Global / Default Profile",
+    iniGlobalHint:
+      "This global profile is automatically applied to every new OptiScaler installation.",
+    iniGameMissingHint:
+      "OptiScaler.ini does not exist in this game yet. You can edit the Global Profile or create the file when saving.",
+    iniApplyGlobalBtn: "Apply global to this game",
+    iniSaveGlobal: "Save global profile",
     iniPresetsLabel: "INI Presets:",
     iniPresetQuality: "Quality",
     iniPresetPerfFg: "Performance FG",
     iniPresetDebug: "Debug / Benchmark",
+    iniPresetMfgUnlocker: "MFG Unlocker",
+    iniPresetUpscalerDlss: "Upscaler DLSS",
+    iniPresetStreamlineDlss: "Streamline DLSS",
     iniOverlay: "Overlay Menu",
     iniShowFps: "Show FPS (ShowFps)",
     iniDxgiSpoof: "DXGI Spoof",
+    iniStreamlineSpoof: "Streamline Spoofing",
+    iniLoadAsiPlugins: "Load ASI Plugins",
+    iniDx12Upscaler: "DX12 Upscaler",
+    iniFgType: "Frame Gen (FGType)",
     iniHdr: "HDR",
     iniSharpnessToggle: "Sharpness",
     iniMenuKey: "Menu Key",
@@ -545,9 +625,9 @@ export const STRINGS = {
     iniRenameConfirm: "OK",
     iniRenameCancel: "Cancel",
 
-    dllSelectorTitle: "Upscaler DLL Version Selector (A/B Testing)",
+    dllSelectorTitle: "Upscaler DLL Version Selector & Hot-Swap (A/B Testing)",
     dllSelectorSubtitle:
-      "Store multiple local DLL versions and pick which one to inject for this game without overwriting the global cache.",
+      "Store multiple local DLL versions or hot-swap a .dll directly into an installed game without uninstalling or touching the clean backup.",
     dllDefaultGlobal: "Default (global cache)",
     dllAddVersionBtn: "+ Add .dll",
     dllLabelPrompt: "Version label (e.g. 3.7.20):",

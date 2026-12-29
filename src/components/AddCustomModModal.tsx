@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { STRINGS, type Lang } from "../i18n";
+import { DarkSelect } from "./DarkSelect";
 import type { ComponentSource, CustomModInput } from "../types/catalog";
 
 interface AddCustomModModalProps {
@@ -214,27 +215,30 @@ export function AddCustomModModal({
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 {t.customModTargetLabel}
               </span>
-              <select
+              <DarkSelect
                 value={targetTemplate}
                 disabled={saving}
-                onChange={(e) =>
-                  setTargetTemplate(e.target.value as TargetTemplate)
-                }
-                className="h-10 w-full rounded-xl border border-zinc-700/80 bg-[#0c0c0f] px-3.5 font-mono text-xs text-zinc-100 outline-none focus:border-cyan-500/60"
-              >
-                <option value="custom_root" className="bg-[#141418]">
-                  {`OptiScaler/custom/${previewFolder}/`}
-                </option>
-                <option value="custom_dlssg" className="bg-[#141418]">
-                  {`OptiScaler/custom/${previewFolder}/dlssg/`}
-                </option>
-                <option value="custom_ffx" className="bg-[#141418]">
-                  {`OptiScaler/custom/${previewFolder}/FFX/`}
-                </option>
-                <option value="plugins" className="bg-[#141418]">
-                  OptiScaler/plugins/
-                </option>
-              </select>
+                onChange={(val) => setTargetTemplate(val as TargetTemplate)}
+                options={[
+                  {
+                    value: "custom_root",
+                    label: `OptiScaler/custom/${previewFolder}/`,
+                  },
+                  {
+                    value: "custom_dlssg",
+                    label: `OptiScaler/custom/${previewFolder}/dlssg/`,
+                  },
+                  {
+                    value: "custom_ffx",
+                    label: `OptiScaler/custom/${previewFolder}/FFX/`,
+                  },
+                  {
+                    value: "plugins",
+                    label: "OptiScaler/plugins/",
+                  },
+                ]}
+                className="h-10 rounded-xl border border-zinc-700/80 bg-[#0c0c0f] px-3.5 font-mono text-xs text-zinc-100 focus:border-cyan-500/60"
+              />
             </label>
 
             <label className="block space-y-1.5">

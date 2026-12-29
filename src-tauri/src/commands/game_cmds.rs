@@ -8,18 +8,22 @@ use crate::core::installer::{
     BundleFilePayload, BundleFileSpec, InstallBundleRequest, InstallResult, InstalledComponentInfo,
     PortableExportResult, UninstallResult,
 };
-use crate::core::library_scanner::{scan_installed_libraries, DiscoveredGame};
+use crate::core::library_scanner::{
+    check_heroic_nvapi_readonly, scan_installed_libraries, DiscoveredGame, HeroicNvapiCheck,
+};
 use crate::core::paths::{sanitize_path_segment, AppPaths};
 use crate::core::profiles::{
-    format_wine_dll_overrides, generate_optiscaler_profile, list_available_profiles,
-    GeneratedProfile, OptiProfileKind, ProfileDescriptor, ProfileRenderRequest,
+    format_heroic_env_vars, format_steam_launch_options, format_wine_dll_overrides,
+    generate_optiscaler_profile, list_available_profiles, GeneratedProfile, OptiProfileKind,
+    ProfileDescriptor, ProfileRenderRequest,
 };
 use crate::core::scanner::{
     find_file_in_dir_case_insensitive, scan_game_directory, ExecutableCandidate, GameScanReport,
-    PROXY_DLL_CANDIDATES,
+    BACKUP_DIR_NAME, MANIFEST_FILENAME, PROXY_DLL_CANDIDATES,
 };
 use crate::core::sources::{ComponentCategory, ComponentSource, SourcesCatalog};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -42,6 +46,8 @@ pub struct GameStatus {
     pub installed: Option<InstalledSummary>,
     pub all_proxies: Vec<String>,
     pub custom_exe_selected: bool,
+    pub is_linux: bool,
+    pub heroic_nvapi_check: Option<HeroicNvapiCheck>,
 }
 
 fn normalize_game_root(p: PathBuf) -> PathBuf {
@@ -223,17 +229,31 @@ pub fn uninstall_game_bundle(target_dir: PathBuf) -> Result<UninstallResult, Str
 }
 
 #[derive(Debug, Serialize)]
+pub struct EnvVarPair {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct LaunchOptionsPayload {
     pub is_linux: bool,
     pub command: String,
+    pub steam_command: String,
+    pub heroic_env_vars: Vec<EnvVarPair>,
 }
 
-/// Devuelve `WINEDLLOVERRIDES="<proxy>=n,b" %command%` junto con el indicador de SO Linux.
+/// Devuelve `WINEDLLOVERRIDES="<proxy>=n,b" %command%`, opciones completas de Steam y variables de Heroic.
 #[tauri::command]
 pub fn get_launch_options(proxy_dll: String) -> LaunchOptionsPayload {
+    let heroic_env_vars = format_heroic_env_vars(&proxy_dll)
+        .into_iter()
+        .map(|(key, value)| EnvVarPair { key, value })
+        .collect();
     LaunchOptionsPayload {
-        is_linux: std::env::consts::OS == "linux",
+        is_linux: cfg!(target_os = "linux"),
         command: format_wine_dll_overrides(&proxy_dll),
+        steam_command: format_steam_launch_options(&proxy_dll),
+        heroic_env_vars,
     }
 }
 
@@ -261,11 +281,14 @@ pub async fn get_game_status(game_root: PathBuf) -> Result<GameStatus, String> {
                 proxy_dll: m.proxy_dll,
                 files_count: m.files.len(),
             });
+        let heroic_nvapi_check = check_heroic_nvapi_readonly(&report.game_root);
         Ok(GameStatus {
             report,
             installed,
             all_proxies: PROXY_DLL_CANDIDATES.iter().map(|s| s.to_string()).collect(),
             custom_exe_selected,
+            is_linux: cfg!(target_os = "linux"),
+            heroic_nvapi_check,
         })
     })
     .await
@@ -550,10 +573,17 @@ pub async fn install_to_game(
                 spoof_dxgi: None,
                 overlay_shortcut_key: None,
             });
+            let ini_content = if let Some(global_cfg) =
+                load_global_ini_config_from(&paths.global_ini_profile_file)
+            {
+                apply_quick_ini(&generated.ini_content, &global_cfg)
+            } else {
+                generated.ini_content
+            };
             files.push(BundleFileSpec {
                 relative_target_path: PathBuf::from(&generated.ini_filename),
                 payload: BundleFilePayload::InlineContent {
-                    content: generated.ini_content,
+                    content: ini_content,
                 },
                 component_id: Some("optiscaler".to_string()),
                 component_version: Some(core_version.clone()),
@@ -1741,33 +1771,50 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 }
 
 /// Lanza directamente el ejecutable `.exe` del juego usando su carpeta como directorio de trabajo.
+/// En Linux está deshabilitado porque los juegos deben lanzarse desde Steam, Heroic o Lutris con Proton/Wine.
 #[tauri::command]
 pub fn launch_game_exe(app: AppHandle, exe_path: PathBuf) -> Result<(), String> {
-    if !exe_path.exists() || !exe_path.is_file() {
-        return Err(format!("No se encontró el ejecutable '{}'.", exe_path.display()));
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (app, exe_path);
+        return Err(
+            "En Linux debes lanzar el juego desde tu launcher (Steam, Heroic o Lutris) usando las variables de entorno mostradas."
+                .to_string(),
+        );
     }
-    let work_dir = exe_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
 
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new(&exe_path);
-        c.current_dir(&work_dir);
-        c
-    };
+    #[cfg(not(target_os = "linux"))]
+    {
+        if !exe_path.exists() || !exe_path.is_file() {
+            return Err(format!(
+                "No se encontró el ejecutable '{}'.",
+                exe_path.display()
+            ));
+        }
+        let work_dir = exe_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
 
-    #[cfg(not(target_os = "windows"))]
-    let mut cmd = {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(&work_dir);
-        c
-    };
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let mut c = std::process::Command::new(&exe_path);
+            c.current_dir(&work_dir);
+            c
+        };
 
-    cmd.spawn().map_err(|e| format!("No se pudo lanzar el juego: {e}"))?;
-    emit_log(&app, "info", format!("Lanzando {}", exe_path.display()));
-    Ok(())
+        #[cfg(not(target_os = "windows"))]
+        let mut cmd = {
+            let mut c = std::process::Command::new("open");
+            c.arg(&work_dir);
+            c
+        };
+
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo lanzar el juego: {e}"))?;
+        emit_log(&app, "info", format!("Lanzando {}", exe_path.display()));
+        Ok(())
+    }
 }
 
 /// Ajustes rápidos editables de `OptiScaler.ini`.
@@ -1785,24 +1832,60 @@ pub struct QuickIniConfig {
     pub hdr_enabled: bool,
     pub shortcut_key: String,
     pub fps_cap: u32,
+    #[serde(default = "default_auto_str")]
+    pub dx12_upscaler: String,
+    #[serde(default = "default_auto_str")]
+    pub fg_type: String,
+    #[serde(default = "default_true_bool")]
+    pub streamline_spoofing: bool,
+    #[serde(default = "default_true_bool")]
+    pub load_asi_plugins: bool,
+}
+
+impl Default for QuickIniConfig {
+    fn default() -> Self {
+        Self {
+            overlay_menu: true,
+            show_fps: true,
+            dxgi_spoof: true,
+            override_sharpness: false,
+            sharpness: 0.30,
+            hdr_enabled: false,
+            shortcut_key: "0x2D".to_string(),
+            fps_cap: 0,
+            dx12_upscaler: "auto".to_string(),
+            fg_type: "auto".to_string(),
+            streamline_spoofing: true,
+            load_asi_plugins: true,
+        }
+    }
 }
 
 fn default_true_bool() -> bool {
     true
 }
 
+fn default_auto_str() -> String {
+    "auto".to_string()
+}
+
+pub fn load_global_ini_config_from(file: &Path) -> Option<QuickIniConfig> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<QuickIniConfig>(&raw).ok())
+}
+
+pub fn save_global_ini_config_to(file: &Path, config: &QuickIniConfig) -> Result<(), String> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    std::fs::write(file, json.as_bytes()).map_err(|e| e.to_string())
+}
+
 /// Parsea de forma segura los parámetros clave de `OptiScaler.ini` respetando sus secciones.
 pub fn parse_quick_ini(content: &str) -> QuickIniConfig {
-    let mut cfg = QuickIniConfig {
-        overlay_menu: true,
-        show_fps: true,
-        dxgi_spoof: true,
-        override_sharpness: false,
-        sharpness: 0.30,
-        hdr_enabled: false,
-        shortcut_key: "0x2D".to_string(),
-        fps_cap: 0,
-    };
+    let mut cfg = QuickIniConfig::default();
 
     let mut current_section = String::new();
 
@@ -1828,6 +1911,18 @@ pub fn parse_quick_ini(content: &str) -> QuickIniConfig {
                     }
                 }
                 ("spoofing", "dxgi") => cfg.dxgi_spoof = as_bool,
+                ("spoofing", "streamlinespoofing") => cfg.streamline_spoofing = as_bool,
+                ("upscalers", "dx12upscaler") => {
+                    if !val.is_empty() {
+                        cfg.dx12_upscaler = val.to_ascii_lowercase();
+                    }
+                }
+                ("framegen", "fgtype") => {
+                    if !val.is_empty() {
+                        cfg.fg_type = val.to_ascii_lowercase();
+                    }
+                }
+                ("plugins", "loadasiplugins") => cfg.load_asi_plugins = as_bool,
                 ("sharpness", "overridesharpness") | ("", "overridesharpness") => {
                     cfg.override_sharpness = as_bool;
                 }
@@ -1874,6 +1969,34 @@ pub fn apply_quick_ini(content: &str, config: &QuickIniConfig) -> String {
     );
     updated = set_ini_key(
         &updated,
+        "Spoofing",
+        "StreamlineSpoofing",
+        if config.streamline_spoofing {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    let dx12 = config.dx12_upscaler.trim();
+    if !dx12.is_empty() {
+        updated = set_ini_key(&updated, "Upscalers", "Dx12Upscaler", dx12);
+    }
+    let fg = config.fg_type.trim();
+    if !fg.is_empty() {
+        updated = set_ini_key(&updated, "FrameGen", "FGType", fg);
+    }
+    updated = set_ini_key(
+        &updated,
+        "Plugins",
+        "LoadAsiPlugins",
+        if config.load_asi_plugins {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    updated = set_ini_key(
+        &updated,
         "Sharpness",
         "OverrideSharpness",
         if config.override_sharpness { "true" } else { "false" },
@@ -1899,6 +2022,33 @@ pub fn apply_quick_ini(content: &str, config: &QuickIniConfig) -> String {
     updated
 }
 
+/// Devuelve el perfil global/default de `OptiScaler.ini` (o valores por defecto si no se ha guardado aún).
+#[tauri::command]
+pub fn get_global_ini_config() -> Result<QuickIniConfig, String> {
+    let paths = AppPaths::resolve().map_err(|e| e.to_string())?;
+    Ok(load_global_ini_config_from(&paths.global_ini_profile_file).unwrap_or_default())
+}
+
+/// Guarda el perfil global/default de `OptiScaler.ini` que se aplicará automáticamente a nuevas instalaciones.
+#[tauri::command]
+pub fn save_global_ini_config(app: AppHandle, config: QuickIniConfig) -> Result<(), String> {
+    let paths = AppPaths::resolve().map_err(|e| e.to_string())?;
+    save_global_ini_config_to(&paths.global_ini_profile_file, &config)?;
+    emit_log(
+        &app,
+        "success",
+        format!(
+            "Perfil global de OptiScaler.ini guardado (DX12={}, FG={}, DxgiSpoof={}, StreamlineSpoof={}, ASI={}).",
+            config.dx12_upscaler,
+            config.fg_type,
+            config.dxgi_spoof,
+            config.streamline_spoofing,
+            config.load_asi_plugins
+        ),
+    );
+    Ok(())
+}
+
 /// Lee los valores clave de `<target_dir>/OptiScaler.ini`.
 #[tauri::command]
 pub fn read_optiscaler_ini(target_dir: PathBuf) -> Result<QuickIniConfig, String> {
@@ -1918,10 +2068,21 @@ pub fn write_optiscaler_ini(
     config: QuickIniConfig,
 ) -> Result<(), String> {
     let ini_path = target_dir.join("OptiScaler.ini");
-    if !ini_path.is_file() {
-        return Err("No existe OptiScaler.ini en la carpeta del juego.".to_string());
-    }
-    let content = std::fs::read_to_string(&ini_path).map_err(|e| e.to_string())?;
+    let content = if ini_path.is_file() {
+        std::fs::read_to_string(&ini_path).map_err(|e| e.to_string())?
+    } else if target_dir.is_dir() {
+        generate_optiscaler_profile(&ProfileRenderRequest {
+            profile: OptiProfileKind::BalancedQuality,
+            proxy_dll: "dxgi.dll".to_string(),
+            override_frame_gen: None,
+            sharpness: None,
+            spoof_dxgi: None,
+            overlay_shortcut_key: None,
+        })
+        .ini_content
+    } else {
+        return Err("No existe la carpeta destino del juego.".to_string());
+    };
     let updated = apply_quick_ini(&content, &config);
 
     std::fs::write(&ini_path, updated.as_bytes()).map_err(|e| e.to_string())?;
@@ -1929,7 +2090,9 @@ pub fn write_optiscaler_ini(
         &app,
         "success",
         format!(
-            "OptiScaler.ini guardado (Overlay={}, ShowFps={}, DxgiSpoof={}, Sharpness={:.2}, HDR={}, FPS Cap={}).",
+            "OptiScaler.ini guardado (DX12={}, FG={}, Overlay={}, ShowFps={}, DxgiSpoof={}, Sharpness={:.2}, HDR={}, FPS Cap={}).",
+            config.dx12_upscaler,
+            config.fg_type,
             config.overlay_menu,
             config.show_fps,
             config.dxgi_spoof,
@@ -1939,6 +2102,302 @@ pub fn write_optiscaler_ini(
         ),
     );
     Ok(())
+}
+
+fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Cambia en caliente (hot-swap) el `PROXY DLL` de un juego ya instalado sin desinstalar ni reinstalar,
+/// respetando y preservando cualquier backup limpio del juego en `_opti_backup/`.
+pub fn hot_swap_proxy_dll_in(
+    target_dir: &Path,
+    new_proxy_dll: &str,
+) -> Result<InstalledSummary, String> {
+    let new_proxy = new_proxy_dll.trim();
+    if !PROXY_DLL_CANDIDATES
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(new_proxy))
+    {
+        return Err(format!("Proxy DLL no soportado: '{new_proxy}'"));
+    }
+
+    let manifest_path = find_file_in_dir_case_insensitive(target_dir, MANIFEST_FILENAME)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "No hay una instalación gestionada de OptiDeck en este juego.".to_string()
+        })?;
+    let raw = std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
+    let mut manifest: crate::core::installer::InstallManifest =
+        serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+
+    let old_proxy = manifest.proxy_dll.clone();
+    if old_proxy.eq_ignore_ascii_case(new_proxy) {
+        return Ok(InstalledSummary {
+            optiscaler_version: manifest
+                .components
+                .iter()
+                .find(|c| c.component_id == "optiscaler")
+                .map(|c| c.version_tag.clone())
+                .or_else(|| Some(manifest.bundle_version.clone())),
+            component_ids: manifest
+                .components
+                .iter()
+                .map(|c| c.component_id.clone())
+                .collect(),
+            bundle_version: manifest.bundle_version,
+            preset_name: manifest.preset_name,
+            proxy_dll: manifest.proxy_dll,
+            files_count: manifest.files.len(),
+        });
+    }
+
+    let old_proxy_path = find_file_in_dir_case_insensitive(target_dir, &old_proxy)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No se encontró el proxy DLL actual '{old_proxy}' en el juego."))?;
+    let proxy_bytes = std::fs::read(&old_proxy_path).map_err(|e| e.to_string())?;
+    let proxy_size = proxy_bytes.len() as u64;
+    let proxy_sha = sha256_bytes_hex(&proxy_bytes);
+
+    let backup_dir = target_dir.join(BACKUP_DIR_NAME);
+
+    // 1. Eliminar el proxy anterior y restaurar su archivo original del juego si fue reemplazado
+    std::fs::remove_file(&old_proxy_path).map_err(|e| e.to_string())?;
+    if let Some(old_entry) = manifest.files.iter().find(|f| {
+        f.relative_path
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&old_proxy)
+    }) {
+        if old_entry.replaced_original {
+            if let Some(backup_rel) = &old_entry.backup_relative_path {
+                let backup_src = backup_dir.join(backup_rel);
+                let restore_rel = old_entry
+                    .original_relative_path
+                    .as_ref()
+                    .unwrap_or(backup_rel);
+                let restore_dst = target_dir.join(restore_rel);
+                if backup_src.is_file() {
+                    if let Some(p) = restore_dst.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    std::fs::copy(&backup_src, &restore_dst).map_err(|e| e.to_string())?;
+                    let _ = std::fs::remove_file(&backup_src);
+                }
+            }
+        }
+    }
+
+    // 2. Si el nuevo proxy ya existe en la carpeta del juego (archivo original), respaldarlo sin sobrescribir backups limpios previos
+    let mut new_replaced_original = false;
+    let mut new_original_rel: Option<PathBuf> = None;
+    let mut new_backup_rel: Option<PathBuf> = None;
+
+    if let Some(existing_target) =
+        find_file_in_dir_case_insensitive(target_dir, new_proxy).map_err(|e| e.to_string())?
+    {
+        if existing_target.is_file() {
+            let orig_rel = existing_target
+                .strip_prefix(target_dir)
+                .unwrap_or_else(|_| Path::new(new_proxy))
+                .to_path_buf();
+            let backup_dest = backup_dir.join(&orig_rel);
+            if !backup_dest.exists() {
+                if let Some(bp) = backup_dest.parent() {
+                    std::fs::create_dir_all(bp).map_err(|e| e.to_string())?;
+                }
+                std::fs::copy(&existing_target, &backup_dest).map_err(|e| e.to_string())?;
+            }
+            std::fs::remove_file(&existing_target).map_err(|e| e.to_string())?;
+            new_replaced_original = true;
+            new_original_rel = Some(orig_rel.clone());
+            new_backup_rel = Some(orig_rel);
+        }
+    }
+
+    // 3. Escribir el nuevo proxy DLL en la carpeta del juego
+    let new_proxy_path = target_dir.join(new_proxy);
+    std::fs::write(&new_proxy_path, &proxy_bytes).map_err(|e| e.to_string())?;
+
+    // 4. Actualizar manifiesto atómicamente
+    if let Some(entry) = manifest.files.iter_mut().find(|f| {
+        f.relative_path
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&old_proxy)
+    }) {
+        entry.relative_path = PathBuf::from(new_proxy);
+        entry.sha256 = proxy_sha;
+        entry.size_bytes = proxy_size;
+        entry.replaced_original = new_replaced_original;
+        entry.original_relative_path = new_original_rel;
+        entry.backup_relative_path = new_backup_rel;
+    } else {
+        manifest
+            .files
+            .push(crate::core::installer::ManifestFileEntry {
+                relative_path: PathBuf::from(new_proxy),
+                sha256: proxy_sha,
+                size_bytes: proxy_size,
+                replaced_original: new_replaced_original,
+                original_relative_path: new_original_rel,
+                backup_relative_path: new_backup_rel,
+                component_id: Some("optiscaler".to_string()),
+                component_version: None,
+            });
+    }
+    manifest.proxy_dll = new_proxy.to_string();
+
+    let serialized = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    let tmp = manifest_path.with_extension("json.tmp");
+    std::fs::write(&tmp, serialized.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &manifest_path).map_err(|e| e.to_string())?;
+
+    Ok(InstalledSummary {
+        optiscaler_version: manifest
+            .components
+            .iter()
+            .find(|c| c.component_id == "optiscaler")
+            .map(|c| c.version_tag.clone())
+            .or_else(|| Some(manifest.bundle_version.clone())),
+        component_ids: manifest
+            .components
+            .iter()
+            .map(|c| c.component_id.clone())
+            .collect(),
+        bundle_version: manifest.bundle_version,
+        preset_name: manifest.preset_name,
+        proxy_dll: manifest.proxy_dll,
+        files_count: manifest.files.len(),
+    })
+}
+
+#[tauri::command]
+pub fn hot_swap_proxy_dll(
+    app: AppHandle,
+    target_dir: PathBuf,
+    new_proxy_dll: String,
+) -> Result<InstalledSummary, String> {
+    let summary = hot_swap_proxy_dll_in(&target_dir, &new_proxy_dll)?;
+    emit_log(
+        &app,
+        "success",
+        format!(
+            "Hot-swap de Proxy DLL completado: ahora usando {}",
+            summary.proxy_dll
+        ),
+    );
+    Ok(summary)
+}
+
+/// Reemplaza en caliente (hot-swap) una DLL individual (`proxy`, `fsr`, `dlss`, `xess`) en un juego ya instalado
+/// sin desinstalar el stack ni sobrescribir backups originales existentes en `_opti_backup/`.
+pub fn hot_swap_game_dll_in(
+    target_dir: &Path,
+    kind: &str,
+    source_dll_path: &Path,
+) -> Result<String, String> {
+    if !source_dll_path.is_file() {
+        return Err(format!(
+            "No se encontró el archivo DLL seleccionado: '{}'.",
+            source_dll_path.display()
+        ));
+    }
+    let ext = source_dll_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "dll" {
+        return Err("Selecciona un archivo .dll válido.".to_string());
+    }
+
+    let norm_kind = kind.trim().to_ascii_lowercase();
+    let backup_dir = target_dir.join(BACKUP_DIR_NAME);
+
+    if norm_kind == "proxy" {
+        let manifest_path = find_file_in_dir_case_insensitive(target_dir, MANIFEST_FILENAME)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                "No hay una instalación gestionada de OptiDeck en este juego.".to_string()
+            })?;
+        let raw = std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
+        let mut manifest: crate::core::installer::InstallManifest =
+            serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let proxy_name = manifest.proxy_dll.clone();
+        let dest_path = target_dir.join(&proxy_name);
+
+        // Respaldar el proxy instalado previamente solo en `_opti_backup/hotswap/` (nunca pisar backup limpio del juego)
+        let hotswap_backup = backup_dir.join("hotswap").join(&proxy_name);
+        if dest_path.is_file() && !hotswap_backup.exists() {
+            if let Some(bp) = hotswap_backup.parent() {
+                std::fs::create_dir_all(bp).map_err(|e| e.to_string())?;
+            }
+            let _ = std::fs::copy(&dest_path, &hotswap_backup);
+        }
+
+        let bytes = std::fs::read(source_dll_path).map_err(|e| e.to_string())?;
+        std::fs::write(&dest_path, &bytes).map_err(|e| e.to_string())?;
+
+        if let Some(entry) = manifest.files.iter_mut().find(|f| {
+            f.relative_path
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&proxy_name)
+        }) {
+            entry.sha256 = sha256_bytes_hex(&bytes);
+            entry.size_bytes = bytes.len() as u64;
+        }
+        let serialized = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        let tmp = manifest_path.with_extension("json.tmp");
+        std::fs::write(&tmp, serialized.as_bytes()).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &manifest_path).map_err(|e| e.to_string())?;
+
+        return Ok(proxy_name);
+    }
+
+    let Some((canonical_name, rel_target)) =
+        crate::commands::extras_cmds::upscaler_dll_spec(&norm_kind)
+    else {
+        return Err(format!("Tipo de DLL no soportado para hot-swap: '{kind}'"));
+    };
+
+    let dest_path = target_dir.join(&rel_target);
+    let backup_path = backup_dir.join("dll_ab").join(&rel_target);
+
+    // Preservar backup limpio existente: solo respaldar si no existe ya
+    if dest_path.is_file() && !backup_path.exists() {
+        if let Some(bp) = backup_path.parent() {
+            std::fs::create_dir_all(bp).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::copy(&dest_path, &backup_path);
+    }
+    if let Some(dp) = dest_path.parent() {
+        std::fs::create_dir_all(dp).map_err(|e| e.to_string())?;
+    }
+    std::fs::copy(source_dll_path, &dest_path)
+        .map_err(|e| format!("No se pudo copiar {canonical_name}: {e}"))?;
+
+    Ok(canonical_name.to_string())
+}
+
+#[tauri::command]
+pub fn hot_swap_game_dll(
+    app: AppHandle,
+    target_dir: PathBuf,
+    kind: String,
+    source_dll_path: PathBuf,
+) -> Result<String, String> {
+    let swapped = hot_swap_game_dll_in(&target_dir, &kind, &source_dll_path)?;
+    emit_log(
+        &app,
+        "success",
+        format!("Hot-swap de DLL completado: {swapped} reemplazado sin reinstalar."),
+    );
+    Ok(swapped)
 }
 
 fn set_ini_key(content: &str, section: &str, key: &str, value: &str) -> String {
@@ -2363,6 +2822,10 @@ MyCustomFlag=keep_me\n";
             hdr_enabled: true,
             shortcut_key: "0x7B".to_string(),
             fps_cap: 120,
+            dx12_upscaler: parsed.dx12_upscaler.clone(),
+            fg_type: parsed.fg_type.clone(),
+            streamline_spoofing: parsed.streamline_spoofing,
+            load_asi_plugins: parsed.load_asi_plugins,
         };
 
         let updated = apply_quick_ini(original, &next);
@@ -2387,6 +2850,70 @@ MyCustomFlag=keep_me\n";
         assert!(reparsed.hdr_enabled);
         assert_eq!(reparsed.shortcut_key, "0x7B");
         assert_eq!(reparsed.fps_cap, 120);
+    }
+
+    #[test]
+    fn hot_swap_proxy_dll_preserves_clean_backups_and_updates_manifest() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let game_dir = std::env::temp_dir().join(format!("optideck_hotswap_proxy_{nanos}"));
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::write(game_dir.join("Game.exe"), b"MZ").unwrap();
+        std::fs::write(game_dir.join("winmm.dll"), b"ORIGINAL_GAME_WINMM").unwrap();
+
+        let req = InstallBundleRequest {
+            target_dir: game_dir.clone(),
+            bundle_version: "v10".to_string(),
+            preset_name: "Standard".to_string(),
+            proxy_dll: "dxgi.dll".to_string(),
+            profile_name: Some("BalancedQuality".to_string()),
+            components: vec![],
+            files: vec![BundleFileSpec {
+                relative_target_path: PathBuf::from("dxgi.dll"),
+                payload: BundleFilePayload::InlineContent {
+                    content: "OPTISCALER_PROXY_BYTES".to_string(),
+                },
+                component_id: Some("optiscaler".to_string()),
+                component_version: Some("v10".to_string()),
+            }],
+        };
+        install_bundle(&req).unwrap();
+
+        // Hot-swap dxgi.dll -> winmm.dll (must back up original winmm.dll)
+        let summary = hot_swap_proxy_dll_in(&game_dir, "winmm.dll").unwrap();
+        assert_eq!(summary.proxy_dll, "winmm.dll");
+        assert!(!game_dir.join("dxgi.dll").exists());
+        assert_eq!(
+            std::fs::read(game_dir.join("winmm.dll")).unwrap(),
+            b"OPTISCALER_PROXY_BYTES"
+        );
+        assert_eq!(
+            std::fs::read(game_dir.join(BACKUP_DIR_NAME).join("winmm.dll")).unwrap(),
+            b"ORIGINAL_GAME_WINMM"
+        );
+
+        // Hot-swap winmm.dll -> version.dll (must restore original winmm.dll!)
+        let summary2 = hot_swap_proxy_dll_in(&game_dir, "version.dll").unwrap();
+        assert_eq!(summary2.proxy_dll, "version.dll");
+        assert_eq!(
+            std::fs::read(game_dir.join("winmm.dll")).unwrap(),
+            b"ORIGINAL_GAME_WINMM"
+        );
+        assert_eq!(
+            std::fs::read(game_dir.join("version.dll")).unwrap(),
+            b"OPTISCALER_PROXY_BYTES"
+        );
+
+        uninstall_bundle(&game_dir).unwrap();
+        assert!(!game_dir.join("version.dll").exists());
+        assert_eq!(
+            std::fs::read(game_dir.join("winmm.dll")).unwrap(),
+            b"ORIGINAL_GAME_WINMM"
+        );
+
+        let _ = std::fs::remove_dir_all(&game_dir);
     }
 
     #[test]

@@ -2,6 +2,21 @@
 
 All notable changes to **OptiDeck** are documented in this file.
 
+## [1.3.0] - 2026-12-29
+
+### Fixed
+- **Linux WebKitGTK blank `<select>` dropdowns:** Replaced native dropdowns across the app (`PROXY DLL`, `Menu Key`, `Upscaler DLL Version Selector`, `OptiScaler Channel`, and custom mod target selector) with a dark custom `DarkSelect` component and explicit `color-scheme: dark` CSS rules so options never render blank on KDE Plasma / WebKitGTK.
+- **Misaligned checkboxes in `MODS READY IN CACHE`:** Added consistent custom CSS checkbox styling with centered checkmarks across Linux WebKitGTK and Windows WebView2.
+
+### Added
+- **In-place DLL & Proxy Hot-Swap:** Swap the active `PROXY DLL` (`dxgi.dll`, `winmm.dll`, `version.dll`, etc.) or replace individual upscaler binaries (`amd_fidelityfx_upscaler_dx12.dll`, `nvngx_dlss.dll`, `libxess.dll`) directly on an already-installed game without uninstalling/reinstalling or overwriting clean original backups in `_opti_backup/`.
+- **Steam & Heroic Launcher Environment Guides (Linux / Proton):** Expanded the launch helper with dedicated tabs for **Steam Launch Options** (`WINEDLLOVERRIDES="<proxy>=n,b" PROTON_ENABLE_NVAPI=1 PROTON_HIDE_NVIDIA_GPU=0 DXVK_ENABLE_NVAPI=1 %command%`) and **Heroic Games Launcher Environment Variables** (`KEY = VALUE` with per-variable and copy-all buttons).
+- **Global Default & Per-Game `OptiScaler.ini` Profiles:** Extended the Quick `OptiScaler.ini` Editor with a Global / Default profile (auto-applied to new installs), per-game direct editing, `DX12 Upscaler` / `FGType` / `Streamline Spoofing` / `Load ASI Plugins` controls, and new real-world presets (`MFG Unlocker`, `Upscaler DLSS`, `Streamline DLSS`) alongside existing presets.
+- **Read-Only Heroic Games Launcher NVAPI Check (Linux):** Automatically inspects Heroic's `GamesConfig/*.json` and Wine prefix (`nvapi64.dll`) in strictly read-only mode to display a non-intrusive warning if `autoInstallDxvkNvapi` or `nvapi64.dll` is missing.
+
+### Changed
+- **Linux `Launch` button behavior:** Disabled direct `.exe` launching on Linux (guarded with `#[cfg(target_os = "linux")]`) and added a clear notice instructing users to launch games through Steam, Heroic, or Lutris so Proton/Wine applies the required environment variables. Windows direct launching remains unchanged.
+
 ## [1.2.0] - 2026-12-28
 
 ### Changed

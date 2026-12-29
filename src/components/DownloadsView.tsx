@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { getModDescription, STRINGS, type Lang } from "../i18n";
 import { AddCustomModModal } from "./AddCustomModModal";
+import { DarkSelect } from "./DarkSelect";
 import { TrashIcon } from "./Icons";
 import {
   ReleaseNotesModal,
@@ -282,30 +283,25 @@ export function DownloadsView({
               <span className="text-xs font-medium text-zinc-400 shrink-0">
                 {t.optiChannelLabel}
               </span>
-              <select
-                aria-label={t.optiChannelLabel}
-                title={t.optiChannelTip}
-                disabled={busy !== null}
-                value={activeChannelValue}
-                onChange={(e) => onChangeOptiScalerChannel(e.target.value)}
-                className="bg-transparent text-xs font-semibold text-zinc-100 outline-none cursor-pointer disabled:opacity-50"
-              >
-                {optiChannels.map((ch) => (
-                  <option
-                    key={ch.id}
-                    value={ch.id}
-                    className="bg-[#141418] text-zinc-100"
-                  >
-                    {ch.label} ({ch.repo})
-                  </option>
-                ))}
-                <option
-                  value="__custom_local__"
-                  className="bg-[#141418] text-cyan-300"
-                >
-                  {t.optiChannelCustomOption}
-                </option>
-              </select>
+              <div className="min-w-[210px]">
+                <DarkSelect
+                  ariaLabel={t.optiChannelLabel}
+                  disabled={busy !== null}
+                  value={activeChannelValue}
+                  onChange={onChangeOptiScalerChannel}
+                  options={[
+                    ...optiChannels.map((ch) => ({
+                      value: ch.id,
+                      label: `${ch.label} (${ch.repo})`,
+                    })),
+                    {
+                      value: "__custom_local__",
+                      label: t.optiChannelCustomOption,
+                    },
+                  ]}
+                  className="bg-transparent text-xs font-semibold text-zinc-100"
+                />
+              </div>
             </div>
             <div className="flex items-center gap-1.5">
               <button
