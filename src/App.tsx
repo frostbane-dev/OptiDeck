@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Update } from "@tauri-apps/plugin-updater";
+import pkg from "../package.json";
 import { AppUpdateBanner } from "./components/AppUpdateBanner";
 import { BenchmarksView } from "./components/BenchmarksView";
 import { DownloadsView } from "./components/DownloadsView";
@@ -275,6 +277,7 @@ export default function App() {
     useState<CacheDownloadProgress | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState<string>(pkg.version);
   const [appUpdate, setAppUpdate] = useState<Update | null>(null);
   const [logModalTarget, setLogModalTarget] = useState<{
     title: string;
@@ -479,6 +482,7 @@ export default function App() {
         setOptiScalerChannelState(s.optiscaler_channel ?? null);
       })
       .catch(() => {});
+    void getVersion().then(setAppVersion).catch(() => {});
     void listIniPresets().then(setIniPresets).catch(() => {});
     void getGlobalIniConfig().then(setGlobalIniConfig).catch(() => {});
     void getLaunchOptions("dxgi.dll")
@@ -1478,7 +1482,9 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-mono text-zinc-600">v1.2.0</span>
+            <span className="text-[11px] font-mono text-zinc-600">
+              v{appVersion}
+            </span>
             <button
               type="button"
               title={t.helpGuideTip}
