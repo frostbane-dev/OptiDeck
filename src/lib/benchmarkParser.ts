@@ -233,7 +233,28 @@ function parseJsonBenchmark(fileName: string, raw: string): BenchmarkRun {
 }
 
 function splitCsvLine(line: string, delimiter: string): string[] {
-  return line.split(delimiter).map((s) => s.trim().replace(/^"|"$/g, ""));
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      fields.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
 }
 
 function parseCsvBenchmark(fileName: string, raw: string): BenchmarkRun {
@@ -265,9 +286,11 @@ function parseCsvBenchmark(fileName: string, raw: string): BenchmarkRun {
   let headerIdx = -1;
   let fpsCol = -1;
   let ftCol = -1;
+  let headerCols: string[] = [];
 
   for (let i = 0; i < Math.min(lines.length, 25); i++) {
-    const cols = splitCsvLine(lines[i], delimiter).map((c) => c.toLowerCase());
+    const rawCols = splitCsvLine(lines[i], delimiter);
+    const cols = rawCols.map((c) => c.toLowerCase());
     const foundFps = cols.findIndex(
       (c) =>
         c === "fps" ||
@@ -288,6 +311,7 @@ function parseCsvBenchmark(fileName: string, raw: string): BenchmarkRun {
       headerIdx = i;
       fpsCol = foundFps;
       ftCol = foundFt;
+      headerCols = rawCols;
       break;
     }
   }
@@ -318,6 +342,19 @@ function parseCsvBenchmark(fileName: string, raw: string): BenchmarkRun {
     : isAfterburner
       ? "MSI Afterburner"
       : "CSV";
+
+  if (ftValues.length === 0 && fpsValues.length === 0) {
+    const attempted: string[] = [];
+    if (ftCol !== -1) {
+      attempted.push(`frametime ('${headerCols[ftCol] ?? `#${ftCol}`}')`);
+    }
+    if (fpsCol !== -1) {
+      attempted.push(`FPS ('${headerCols[fpsCol] ?? `#${fpsCol}`}')`);
+    }
+    throw new Error(
+      `No se encontraron valores numéricos válidos en las columnas intentadas: ${attempted.join(", ")}.`
+    );
+  }
 
   // Preferir frametimes si hay suficientes muestras (más preciso para 1% / 0.1% lows)
   const stats =

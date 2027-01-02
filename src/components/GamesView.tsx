@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getPresetName, STRINGS, type Lang } from "../i18n";
 import { detectModConflicts } from "../lib/conflicts";
 import { DarkSelect } from "./DarkSelect";
@@ -311,10 +311,28 @@ export function GamesView({
       heroicCheck?.is_heroic_game &&
       (heroicCheck.missing_auto_install_nvapi || heroicCheck.missing_nvapi64_dll)
   );
+  const copyEnvTimeoutRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyEnvTimeoutRef.current !== null) {
+        window.clearTimeout(copyEnvTimeoutRef.current);
+      }
+    };
+  }, []);
   const handleCopyEnvText = async (key: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedEnvKey(key);
-    setTimeout(() => setCopiedEnvKey((cur) => (cur === key ? null : cur)), 1500);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedEnvKey(key);
+      if (copyEnvTimeoutRef.current !== null) {
+        window.clearTimeout(copyEnvTimeoutRef.current);
+      }
+      copyEnvTimeoutRef.current = window.setTimeout(() => {
+        setCopiedEnvKey((cur) => (cur === key ? null : cur));
+        copyEnvTimeoutRef.current = null;
+      }, 1500);
+    } catch {
+      // Ignorar si el portapapeles no está disponible
+    }
   };
   const detectedAntiCheat = game?.report.detected_anticheat ?? [];
   const conflicts = game?.report.proxy_recommendation.conflicting_proxies ?? [];
@@ -1733,13 +1751,16 @@ export function GamesView({
                           <button
                             type="button"
                             onClick={() => {
+                              setPresetError(null);
                               void onImportDllVersion(
                                 slot.kind,
                                 newDllLabel.trim()
-                              ).then(() => {
-                                setAddingDllKind(null);
-                                setNewDllLabel("");
-                              });
+                              )
+                                .then(() => {
+                                  setAddingDllKind(null);
+                                  setNewDllLabel("");
+                                })
+                                .catch((err) => setPresetError(String(err)));
                             }}
                             className="h-8 rounded-lg bg-purple-500/25 border border-purple-400/50 px-3 text-xs font-semibold text-purple-100 hover:bg-purple-500/35 transition"
                           >
@@ -1814,15 +1835,23 @@ export function GamesView({
                 const checked = selectedInstallIds.includes(comp.id);
                 const cState = cacheMap.get(comp.id);
                 const locked = !!installed || comp.id === "optiscaler";
+                const lockTitle = installed
+                  ? t.statusInstalled(installed.optiscaler_version ?? "")
+                  : comp.id === "optiscaler"
+                    ? lang === "es"
+                      ? "Núcleo obligatorio (OptiScaler)"
+                      : "Required core (OptiScaler)"
+                    : undefined;
 
                 return (
                   <label
                     key={comp.id}
+                    title={lockTitle}
                     className={`flex items-center justify-between gap-3 rounded-xl border p-4 transition ${
                       checked
                         ? "border-cyan-500/40 bg-[#141418]"
                         : "border-zinc-800/70 bg-[#141418]/50 opacity-70"
-                    } ${locked ? "" : "cursor-pointer hover:border-zinc-700"}`}
+                    } ${locked ? "cursor-not-allowed" : "cursor-pointer hover:border-zinc-700"}`}
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <input
@@ -1833,8 +1862,16 @@ export function GamesView({
                         className="h-[18px] w-[18px] shrink-0"
                       />
                       <div className="min-w-0">
-                        <div className="truncate text-[15px] font-medium text-zinc-100">
-                          {comp.name}
+                        <div className="flex items-center gap-1.5 text-[15px] font-medium text-zinc-100">
+                          <span className="truncate">{comp.name}</span>
+                          {locked && (
+                            <span
+                              aria-hidden="true"
+                              className="shrink-0 text-xs text-zinc-500"
+                            >
+                              🔒
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500">
                           <span>{CAT_BADGE[comp.category]}</span>
@@ -1893,7 +1930,18 @@ export function GamesView({
               (!installed &&
                 (game.report.has_existing_opti_install || readySelectedIds.length === 0))
             }
-            className={`rounded-xl px-6 py-3 text-sm font-semibold transition disabled:opacity-50 ${
+            title={
+              !installed && game.report.has_existing_opti_install
+                ? `${t.statusPrev}: ${
+                    lang === "es"
+                      ? "desinstala o limpia la instalación previa de OptiScaler antes de instalar."
+                      : "remove the existing OptiScaler installation before installing."
+                  }`
+                : !installed && readySelectedIds.length === 0
+                  ? t.noCachedMods
+                  : undefined
+            }
+            className={`rounded-xl px-6 py-3 text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed ${
               installed
                 ? "border border-zinc-700 bg-[#18181b] text-zinc-100 hover:border-red-500/50 hover:text-red-300"
                 : "bg-gradient-to-r from-sky-500 to-cyan-400 text-zinc-950 hover:brightness-110 shadow-md shadow-cyan-500/20"
@@ -1905,7 +1953,9 @@ export function GamesView({
                 ? t.uninstalling
                 : installed
                   ? t.uninstallBtn
-                  : t.installBtn}
+                  : game.report.has_existing_opti_install
+                    ? `⚠ ${t.installBtn}`
+                    : t.installBtn}
           </button>
         </div>
       </div>

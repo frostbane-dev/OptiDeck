@@ -17,9 +17,9 @@ function formatDeltaPct(val: number, base: number, lowerIsBetter = false): strin
   if (!Number.isFinite(base) || base <= 0) return null;
   const pct = ((val - base) / base) * 100;
   if (Math.abs(pct) < 0.05) return "0.0%";
-  const sign = pct > 0 ? "+" : "";
-  const formatted = `${sign}${pct.toFixed(1)}%`;
-  return lowerIsBetter ? formatted : formatted;
+  const adjusted = lowerIsBetter && pct !== 0 ? -pct : pct;
+  const sign = adjusted > 0 ? "+" : "";
+  return `${sign}${adjusted.toFixed(1)}%`;
 }
 
 function isDeltaPositive(val: number, base: number, lowerIsBetter = false): boolean {
@@ -48,13 +48,22 @@ export function BenchmarksView({
 
   const bestMetrics = useMemo(() => {
     if (runs.length === 0) {
-      return { avgFps: 0, low1Fps: 0, low01Fps: 0, minFt: Infinity };
+      return {
+        avgFps: 0,
+        low1Fps: 0,
+        low01Fps: 0,
+        bestAvgFrametimeMs: null as number | null,
+      };
     }
+    const validAvgFts = runs
+      .map((r) => r.avgFrametimeMs)
+      .filter((ms) => Number.isFinite(ms) && ms > 0);
     return {
       avgFps: Math.max(...runs.map((r) => r.avgFps)),
       low1Fps: Math.max(...runs.map((r) => r.low1Fps)),
       low01Fps: Math.max(...runs.map((r) => r.low01Fps)),
-      minFt: Math.min(...runs.map((r) => r.avgFrametimeMs)),
+      bestAvgFrametimeMs:
+        validAvgFts.length > 0 ? Math.min(...validAvgFts) : null,
     };
   }, [runs]);
 
@@ -427,7 +436,8 @@ export function BenchmarksView({
                   {runs.map((run) => {
                     const isBest =
                       runs.length > 1 &&
-                      Math.abs(run.avgFrametimeMs - bestMetrics.minFt) < 0.02;
+                      bestMetrics.bestAvgFrametimeMs !== null &&
+                      Math.abs(run.avgFrametimeMs - bestMetrics.bestAvgFrametimeMs) < 0.02;
                     const delta =
                       effectiveBaseline && effectiveBaseline.id !== run.id
                         ? formatDeltaPct(
