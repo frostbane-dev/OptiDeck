@@ -549,8 +549,21 @@ export default function App() {
 
   const effectiveProxy = game?.installed?.proxy_dll ?? proxy;
   useEffect(() => {
-    if (!game) return setLaunchOpts(null);
-    void getLaunchOptions(effectiveProxy).then(setLaunchOpts);
+    if (!game) {
+      setLaunchOpts(null);
+      return;
+    }
+    let cancelled = false;
+    void getLaunchOptions(effectiveProxy)
+      .then((opts) => {
+        if (!cancelled) setLaunchOpts(opts);
+      })
+      .catch(() => {
+        if (!cancelled) setLaunchOpts(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [game, effectiveProxy]);
 
   useEffect(() => {
@@ -915,6 +928,7 @@ export default function App() {
       await refreshCacheStatus();
     } catch (e) {
       pushLog("error", String(e));
+      throw e;
     } finally {
       setBusy(null);
     }
@@ -1604,7 +1618,7 @@ export default function App() {
             cleanupNotice={cleanupNotice}
             onImportLocal={() => void handleImportLocal()}
             onChangeCacheDir={() => void handleChangeCacheDir()}
-            onSaveGithubToken={(tok) => void handleSaveGithubToken(tok)}
+            onSaveGithubToken={handleSaveGithubToken}
             onPickCustomOptiDll={() => void handlePickCustomOptiDll()}
             onClearCustomOptiDll={() => void handleClearCustomOptiDll()}
             onChangeOptiScalerChannel={(ch) => void handleChangeOptiScalerChannel(ch)}

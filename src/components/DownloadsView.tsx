@@ -40,7 +40,7 @@ interface DownloadsViewProps {
   cleanupNotice: string | null;
   onImportLocal: () => void;
   onChangeCacheDir: () => void;
-  onSaveGithubToken: (token: string | null) => void;
+  onSaveGithubToken: (token: string | null) => Promise<void>;
   onPickCustomOptiDll: () => void;
   onClearCustomOptiDll: () => void;
   onChangeOptiScalerChannel: (channelId: string) => void;
@@ -116,6 +116,7 @@ export function DownloadsView({
   const t = STRINGS[lang];
   const [tokenOpen, setTokenOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [releaseNotesTarget, setReleaseNotesTarget] =
     useState<ReleaseNotesTarget | null>(null);
@@ -359,7 +360,10 @@ export function DownloadsView({
             <input
               type="password"
               value={tokenDraft}
-              onChange={(e) => setTokenDraft(e.target.value)}
+              onChange={(e) => {
+                setTokenDraft(e.target.value);
+                if (tokenError) setTokenError(null);
+              }}
               placeholder={t.githubTokenPlaceholder}
               className="h-9 flex-1 min-w-[240px] rounded-xl border border-zinc-700 bg-[#141418] px-3 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-cyan-500/60"
             />
@@ -367,9 +371,15 @@ export function DownloadsView({
               type="button"
               disabled={!tokenDraft.trim() || busy !== null}
               onClick={() => {
-                onSaveGithubToken(tokenDraft.trim());
-                setTokenDraft("");
-                setTokenOpen(false);
+                setTokenError(null);
+                void onSaveGithubToken(tokenDraft.trim())
+                  .then(() => {
+                    setTokenDraft("");
+                    setTokenOpen(false);
+                  })
+                  .catch((err) => {
+                    setTokenError(err instanceof Error ? err.message : String(err));
+                  });
               }}
               className="rounded-xl bg-cyan-500/20 border border-cyan-500/40 px-3.5 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/30 transition disabled:opacity-40"
             >
@@ -380,13 +390,22 @@ export function DownloadsView({
                 type="button"
                 disabled={busy !== null}
                 onClick={() => {
-                  onSaveGithubToken(null);
-                  setTokenOpen(false);
+                  setTokenError(null);
+                  void onSaveGithubToken(null)
+                    .then(() => {
+                      setTokenOpen(false);
+                    })
+                    .catch((err) => {
+                      setTokenError(err instanceof Error ? err.message : String(err));
+                    });
                 }}
                 className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 transition"
               >
                 {t.githubTokenClear}
               </button>
+            )}
+            {tokenError && (
+              <p className="w-full text-xs text-red-400">{tokenError}</p>
             )}
           </div>
         )}

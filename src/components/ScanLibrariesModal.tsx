@@ -114,7 +114,7 @@ export function ScanLibrariesModal({
 
   const handleSelectAllNew = () => {
     const next = new Set(selectedPaths);
-    for (const g of filtered) {
+    for (const g of discovered) {
       const key = normPath(g.install_dir);
       if (!existingSet.has(key)) next.add(key);
     }
@@ -147,8 +147,8 @@ export function ScanLibrariesModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={() => {
-        if (!importing) onClose();
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !importing) onClose();
       }}
     >
       <div

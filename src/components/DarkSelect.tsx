@@ -70,8 +70,12 @@ export function DarkSelect({
       const curIdx = enabled.findIndex((o) => o.value === value);
       const nextIdx =
         e.key === "ArrowDown"
-          ? (curIdx + 1) % enabled.length
-          : (curIdx - 1 + enabled.length) % enabled.length;
+          ? curIdx < 0
+            ? 0
+            : (curIdx + 1) % enabled.length
+          : curIdx < 0
+            ? enabled.length - 1
+            : (curIdx - 1 + enabled.length) % enabled.length;
       onChange(enabled[nextIdx].value);
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();

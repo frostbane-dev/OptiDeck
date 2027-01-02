@@ -30,7 +30,7 @@ export function AppUpdateBanner({
     let downloadedBytes = 0;
 
     try {
-      onLog?.("info", `Descargando actualización OptiDeck v${update.version}…`);
+      onLog?.("info", `${t.appUpdateDownloading(null)} (OptiDeck v${update.version})`);
       await update.downloadAndInstall((event) => {
         if (event.event === "Started") {
           totalBytes = event.data.contentLength ?? 0;
@@ -50,12 +50,16 @@ export function AppUpdateBanner({
       });
 
       setPhase("installing");
-      await relaunch();
+      try {
+        await relaunch();
+      } finally {
+        setPhase("idle");
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setErrorMsg(msg);
       setPhase("idle");
-      onLog?.("error", `Error al actualizar OptiDeck: ${msg}`);
+      onLog?.("error", t.appUpdateError(msg));
     }
   };
 

@@ -119,9 +119,13 @@ export function OptiScalerLogModal({
       activeKeywords.length > 0 || search.trim()
         ? filteredLines.join("\n")
         : payload.content;
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignorar si el portapapeles no está disponible
+    }
   };
 
   return (
