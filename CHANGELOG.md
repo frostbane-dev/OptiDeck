@@ -2,6 +2,21 @@
 
 All notable changes to **OptiDeck** are documented in this file.
 
+## [1.3.2] - 2027-01-01
+
+### Security
+- **Restrictive Tauri CSP:** Replaced `"csp": null` in `src-tauri/tauri.conf.json` with a strict Content Security Policy restricting scripts, styles, images, fonts, connections (`ipc:` and GitHub endpoints), objects, base URIs, and framing.
+- **Strict path containment checks:** Added `starts_with` / canonical path validation before invoking `remove_dir_all` in the DLL vault (`extras_cmds.rs`) and download cache (`downloader.rs`).
+- **Removed automatic legacy directory deletion:** Removed automatic `remove_dir_all` cleanup of `OptiScaler/` and `MFG-Unlocker/` in the compatibility branch of `installer.rs`.
+- **Safe cover image loading:** `read_image_data_url` now checks file size (`metadata().len() <= 8 MiB`) before reading into memory and validates image magic bytes (PNG, JPEG, WebP, GIF) with no generic MIME fallback.
+
+### Fixed
+- **Atomic writes & corruption protection:** Implemented atomic file writes (unique temporary file + `sync_all()` + `rename`) across `installer.rs` payloads, `settings.json`, `dll_vault.json`, `game_dll_overrides.json`, `ini_presets`, `OptiScaler.ini`, `sources.rs`, and `cache_manifest.json`. Propagated read/parse errors in extras loaders so corrupted files are never silently overwritten with empty data.
+- **Rollbacks & safe hot-swap backups:** Made `uninstall_bundle_with_progress` tolerant of locked files; added automatic rollback on failure in `update_all_games`; verified backups before overwriting or removing files in `hot_swap_proxy_dll_in`, `hot_swap_game_dll_in`, and `apply_game_dll_override_in` (recording `.absent` markers when no prior DLL existed); updated `import_local_mods_folder` to copy into a temporary folder and swap only after success.
+- **Concurrency & staging isolation:** Protected `cache_manifest.json` load-modify-save cycles with `tokio::sync::Mutex`; switched staging directories in `install_to_game`, `update_all_games`, and `export_portable_pack` to nanosecond timestamps (`as_nanos()`); ensured `install_to_game` and `update_all_games` apply `apply_exe_override_to_report` while preserving `target_install_dir`.
+- **GitHub Downloader, Sources & Scanner:** Added GitHub releases pagination (`per_page=30`, up to 5 pages), URL-encoding for `tag_pin`, safe cache promotion without deleting before `rename`, accurate `freed_bytes` accounting, partial progress accumulation in `sync_preset`, rate-limit detection in `stream_asset_to_disk`, and error propagation in `load_or_default`. In `sources.rs`, prevented `schema_version` bumps when `default_bundled()` fails, indexed `known_forks` and `channels[].repo` in `merge_imported_custom_mods`, warned when `active_channel_id` is missing, and fixed internal wildcard handling in `build_asset_filter_from_pattern`. Tightened ReShade detection in `scanner.rs` to exact filenames to avoid `starts_with("reshade")` false positives.
+- **Frontend & UI/UX:** Added a `cancelled` guard to the `getLaunchOptions` `useEffect` in `App.tsx` to prevent race conditions when switching games quickly; updated `splitCsvLine` in `benchmarkParser.ts` to respect quoted fields and improved empty `ftValues` error messaging; fixed `formatDeltaPct` sign inversion when `lowerIsBetter` is `true` and safeguarded `minFt` on empty lists in `BenchmarksView.tsx`; added error handling (`.catch` / `try-catch`) for DLL imports (`GamesView.tsx`), clipboard writes (`GamesView.tsx`, `OptiScalerLogModal.tsx`), and GitHub token saving (`DownloadsView.tsx`); fixed `ArrowUp` with empty selection in `DarkSelect.tsx`, select-all over `discovered` and backdrop guard in `ScanLibrariesModal.tsx`, i18n and `installing` state in `AppUpdateBanner.tsx`, locked button/row tooltips, and timer cleanup.
+
 ## [1.3.1] - 2026-12-29
 
 ### Fixed
