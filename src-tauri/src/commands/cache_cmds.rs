@@ -137,10 +137,12 @@ async fn run_check_cache_status(custom: Option<PathBuf>) -> Result<CacheStatusPa
 
     let state_str = if resolved == 0 {
         "unknown"
-    } else if pending.is_empty() {
-        "up_to_date"
-    } else {
+    } else if !pending.is_empty() {
         "update_available"
+    } else if rate_limit_reset_minutes.is_some() {
+        "unknown"
+    } else {
+        "up_to_date"
     };
 
     Ok(CacheStatusPayload {
@@ -414,7 +416,7 @@ pub async fn set_optiscaler_channel(
     };
 
     let saved = AppPaths::save_optiscaler_channel(cleaned).map_err(|e| e.to_string())?;
-    let _ = AppPaths::save_custom_optiscaler_dll(None);
+    AppPaths::save_custom_optiscaler_dll(None).map_err(|e| e.to_string())?;
 
     emit_log_i18n(
         &app,
@@ -559,30 +561,73 @@ pub async fn import_local_mods_folder(
                     continue;
                 };
 
-                let cache_dest = paths
+                let comp_root = paths
                     .packages_cache_dir
-                    .join(sanitize_path_segment(&comp.id))
-                    .join("local");
-                if cache_dest.exists() {
-                    let _ = std::fs::remove_dir_all(&cache_dest);
-                }
-                std::fs::create_dir_all(&cache_dest).map_err(|e| e.to_string())?;
+                    .join(sanitize_path_segment(&comp.id));
+                let cache_dest = comp_root.join("local");
+                let nanos = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                let staging_dest =
+                    comp_root.join(format!("local.tmp.{}.{nanos}", std::process::id()));
+                std::fs::create_dir_all(&staging_dest).map_err(|e| e.to_string())?;
 
-                let (stored_path, bytes, asset_label) = if src.is_dir() {
-                    let b = copy_dir_recursive(&src, &cache_dest)?;
-                    let name = src
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| comp.id.clone());
-                    (cache_dest.clone(), b, name)
+                let copy_res: Result<(Option<String>, u64, String), String> = if src.is_dir() {
+                    copy_dir_recursive(&src, &staging_dest).map(|b| {
+                        let name = src
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| comp.id.clone());
+                        (None, b, name)
+                    })
                 } else {
                     let fname = src
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| format!("{}.dll", comp.id));
-                    let dest_file = cache_dest.join(&fname);
-                    let b = std::fs::copy(&src, &dest_file).map_err(|e| e.to_string())?;
-                    (dest_file, b, fname)
+                    let dest_file = staging_dest.join(&fname);
+                    std::fs::copy(&src, &dest_file)
+                        .map(|b| (Some(fname.clone()), b, fname))
+                        .map_err(|e| e.to_string())
+                };
+
+                let (single_file_name, bytes, asset_label) = match copy_res {
+                    Ok(v) => v,
+                    Err(err) => {
+                        let _ = std::fs::remove_dir_all(&staging_dest);
+                        return Err(err);
+                    }
+                };
+
+                let old_dest = comp_root.join(format!("local.old.{}.{nanos}", std::process::id()));
+                let had_old = if cache_dest.exists() {
+                    if old_dest.exists() {
+                        let _ = std::fs::remove_dir_all(&old_dest);
+                    }
+                    std::fs::rename(&cache_dest, &old_dest).map_err(|e| {
+                        let _ = std::fs::remove_dir_all(&staging_dest);
+                        e.to_string()
+                    })?;
+                    true
+                } else {
+                    false
+                };
+
+                if let Err(err) = std::fs::rename(&staging_dest, &cache_dest) {
+                    if had_old {
+                        let _ = std::fs::rename(&old_dest, &cache_dest);
+                    }
+                    let _ = std::fs::remove_dir_all(&staging_dest);
+                    return Err(err.to_string());
+                }
+                if had_old {
+                    let _ = std::fs::remove_dir_all(&old_dest);
+                }
+
+                let stored_path = match single_file_name {
+                    Some(fname) => cache_dest.join(fname),
+                    None => cache_dest.clone(),
                 };
 
                 emit_log(

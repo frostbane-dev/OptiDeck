@@ -507,58 +507,113 @@ pub fn uninstall_bundle_with_progress(
     let mut removed_files = Vec::new();
     let mut restored_files = Vec::new();
     let mut missing_files = Vec::new();
+    let mut uninstall_errors: Vec<String> = Vec::new();
+    let mut remaining_entries: Vec<ManifestFileEntry> = Vec::new();
 
     for entry in &manifest.files {
-        let rel_path = validate_safe_relative_path(&entry.relative_path)?;
+        let rel_path = match validate_safe_relative_path(&entry.relative_path) {
+            Ok(p) => p,
+            Err(err) => {
+                uninstall_errors.push(format!("{}: {err}", entry.relative_path.display()));
+                remaining_entries.push(entry.clone());
+                continue;
+            }
+        };
         let installed_file = target_dir.join(&rel_path);
 
         // 1. Borrar exactamente el archivo instalado listado en el manifiesto
+        let mut entry_failed = false;
         if installed_file.exists() && installed_file.is_file() {
-            std::fs::remove_file(&installed_file).map_err(|source| InstallerError::Io {
-                path: installed_file.clone(),
-                source,
-            })?;
-            progress(&format!("Eliminado {}", rel_path.display()));
-            removed_files.push(installed_file.clone());
+            match std::fs::remove_file(&installed_file) {
+                Ok(()) => {
+                    progress(&format!("Eliminado {}", rel_path.display()));
+                    removed_files.push(installed_file.clone());
+                }
+                Err(source) => {
+                    uninstall_errors.push(format!(
+                        "No se pudo eliminar '{}': {source}",
+                        installed_file.display()
+                    ));
+                    entry_failed = true;
+                }
+            }
         } else {
             missing_files.push(installed_file.clone());
         }
 
         // 2. Restaurar el archivo original desde `_opti_backup/` si fue reemplazado
-        if entry.replaced_original {
+        if !entry_failed && entry.replaced_original {
             if let Some(backup_rel) = &entry.backup_relative_path {
-                let safe_backup_rel = validate_safe_relative_path(backup_rel)?;
-                let backup_source = backup_dir.join(&safe_backup_rel);
+                match validate_safe_relative_path(backup_rel) {
+                    Ok(safe_backup_rel) => {
+                        let backup_source = backup_dir.join(&safe_backup_rel);
 
-                let restore_rel = entry
-                    .original_relative_path
-                    .as_ref()
-                    .unwrap_or(&safe_backup_rel);
-                let safe_restore_rel = validate_safe_relative_path(restore_rel)?;
-                let restore_dest = target_dir.join(&safe_restore_rel);
+                        let restore_rel = entry
+                            .original_relative_path
+                            .as_ref()
+                            .unwrap_or(&safe_backup_rel);
+                        match validate_safe_relative_path(restore_rel) {
+                            Ok(safe_restore_rel) => {
+                                let restore_dest = target_dir.join(&safe_restore_rel);
 
-                if backup_source.exists() && backup_source.is_file() {
-                    if let Some(parent) = restore_dest.parent() {
-                        std::fs::create_dir_all(parent).map_err(|source| InstallerError::Io {
-                            path: parent.to_path_buf(),
-                            source,
-                        })?;
+                                if backup_source.exists() && backup_source.is_file() {
+                                    let parent_ok = if let Some(parent) = restore_dest.parent() {
+                                        std::fs::create_dir_all(parent).map_err(|source| {
+                                            format!(
+                                                "No se pudo crear '{}': {source}",
+                                                parent.display()
+                                            )
+                                        })
+                                    } else {
+                                        Ok(())
+                                    };
+
+                                    match parent_ok.and_then(|()| {
+                                        move_file_cross_fs(&backup_source, &restore_dest)
+                                            .map_err(|e| e.to_string())
+                                    }) {
+                                        Ok(()) => {
+                                            progress(&format!(
+                                                "Restaurado {}",
+                                                safe_restore_rel.display()
+                                            ));
+                                            restored_files.push(restore_dest);
+                                        }
+                                        Err(err_msg) => {
+                                            uninstall_errors.push(err_msg);
+                                            entry_failed = true;
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                uninstall_errors
+                                    .push(format!("{}: {err}", restore_rel.display()));
+                                entry_failed = true;
+                            }
+                        }
                     }
-                    move_file_cross_fs(&backup_source, &restore_dest)?;
-                    progress(&format!("Restaurado {}", safe_restore_rel.display()));
-                    restored_files.push(restore_dest);
+                    Err(err) => {
+                        uninstall_errors.push(format!("{}: {err}", backup_rel.display()));
+                        entry_failed = true;
+                    }
                 }
             }
         }
 
-        // 3. Limpiar subdirectorios vacíos intermedios que ya no tengan archivos
-        cleanup_empty_ancestors(target_dir, installed_file.parent());
+        if entry_failed {
+            remaining_entries.push(entry.clone());
+        } else {
+            // 3. Limpiar subdirectorios vacíos intermedios que ya no tengan archivos
+            cleanup_empty_ancestors(target_dir, installed_file.parent());
+        }
     }
 
     // 3b. Borrado recursivo (`remove_dir_all`) de las carpetas propias creadas por la instalación
-    //     y de las carpetas runtime de mods (`OptiScaler/`, `MFG-Unlocker/`) que NO existían
-    //     antes de instalar — incluso si los plugins generaron `.ini`/`.log`/cachés al jugar.
-    //     Nunca se toca ninguna carpeta que contenga un archivo original restaurado del juego.
+    //     y de las carpetas runtime de mods registradas explícitamente en `runtime_cleanup_dirs`.
+    //     Nunca se toca ninguna carpeta que contenga un archivo original restaurado o un archivo
+    //     pendiente (bloqueado). En manifiestos legacy sin `runtime_cleanup_dirs`, NO se borra
+    //     ninguna carpeta con `remove_dir_all` para evitar pérdida de datos de usuario.
     let mut owned_dirs_to_remove: Vec<PathBuf> = Vec::new();
     for rel_dir in &manifest.created_dirs {
         if let Ok(safe_rel) = validate_safe_relative_path(rel_dir) {
@@ -566,29 +621,23 @@ pub fn uninstall_bundle_with_progress(
         }
     }
 
-    if !manifest.runtime_cleanup_dirs.is_empty() {
-        for rel_dir in &manifest.runtime_cleanup_dirs {
-            if let Ok(safe_rel) = validate_safe_relative_path(rel_dir) {
-                if let Some(name) = safe_rel.file_name().and_then(|n| n.to_str()) {
-                    if let Ok(Some(actual)) = find_file_in_dir_case_insensitive(target_dir, name) {
-                        if actual.is_dir() {
-                            owned_dirs_to_remove.push(actual);
-                        }
+    for rel_dir in &manifest.runtime_cleanup_dirs {
+        if let Ok(safe_rel) = validate_safe_relative_path(rel_dir) {
+            if let Some(name) = safe_rel.file_name().and_then(|n| n.to_str()) {
+                if let Ok(Some(actual)) = find_file_in_dir_case_insensitive(target_dir, name) {
+                    if actual.is_dir() {
+                        owned_dirs_to_remove.push(actual);
                     }
                 }
             }
         }
-    } else {
-        // Compatibilidad con manifiestos creados antes de `runtime_cleanup_dirs`:
-        // si se instaló `mfg-unlocker` u `optiscaler`, limpiar sus carpetas runtime si no tienen archivos restaurados.
-        for &mod_dir in KNOWN_RUNTIME_MOD_DIRS {
-            if let Ok(Some(actual)) = find_file_in_dir_case_insensitive(target_dir, mod_dir) {
-                if actual.is_dir() {
-                    owned_dirs_to_remove.push(actual);
-                }
-            }
-        }
     }
+
+    let remaining_paths: Vec<PathBuf> = remaining_entries
+        .iter()
+        .filter_map(|e| validate_safe_relative_path(&e.relative_path).ok())
+        .map(|rel| target_dir.join(rel))
+        .collect();
 
     // Más profundos primero para limpiar limpiamente
     owned_dirs_to_remove.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
@@ -597,8 +646,9 @@ pub fn uninstall_bundle_with_progress(
         if dir == target_dir || !dir.exists() || !dir.is_dir() {
             continue;
         }
-        let protects_restored_file = restored_files.iter().any(|rf| rf.starts_with(dir));
-        if protects_restored_file {
+        let protects_file = restored_files.iter().any(|rf| rf.starts_with(dir))
+            || remaining_paths.iter().any(|rp| rp.starts_with(dir));
+        if protects_file {
             remove_empty_dirs_bottom_up(dir);
         } else {
             let rel_display = dir.strip_prefix(target_dir).unwrap_or(dir);
@@ -626,6 +676,27 @@ pub fn uninstall_bundle_with_progress(
     empty_ancestors.dedup();
     for dir in &empty_ancestors {
         remove_empty_dirs_bottom_up(dir);
+    }
+
+    if !uninstall_errors.is_empty() {
+        // Actualizar el manifiesto para conservar solo los archivos pendientes (bloqueados)
+        // de modo que un reintento posterior pueda completar la desinstalación limpiamente.
+        let mut partial_manifest = manifest;
+        partial_manifest.files = remaining_entries;
+        if let Ok(serialized) = serde_json::to_vec_pretty(&partial_manifest) {
+            let _ = write_bytes_and_hash(&serialized, &manifest_path);
+        }
+        remove_empty_dirs_bottom_up(&backup_dir);
+        return Err(InstallerError::Io {
+            path: target_dir.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!(
+                    "Desinstalación incompleta (archivos bloqueados o con error): {}",
+                    uninstall_errors.join("; ")
+                ),
+            ),
+        });
     }
 
     // 4. Eliminar `_opti_manifest.json` y limpiar `_opti_backup/` vacío
@@ -945,13 +1016,27 @@ fn move_file_cross_fs(src: &Path, dst: &Path) -> Result<(), InstallerError> {
     Ok(())
 }
 
+fn unique_tmp_path(dst: &Path) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let file_name = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    dst.with_file_name(format!(".{file_name}.{pid}.{nanos}.tmp"))
+}
+
 fn copy_file_and_hash(src: &Path, dst: &Path) -> Result<(u64, String), InstallerError> {
     let mut reader = std::fs::File::open(src).map_err(|source| InstallerError::Io {
         path: src.to_path_buf(),
         source,
     })?;
-    let mut writer = std::fs::File::create(dst).map_err(|source| InstallerError::Io {
-        path: dst.to_path_buf(),
+    let tmp_path = unique_tmp_path(dst);
+    let mut writer = std::fs::File::create(&tmp_path).map_err(|source| InstallerError::Io {
+        path: tmp_path.clone(),
         source,
     })?;
 
@@ -959,37 +1044,87 @@ fn copy_file_and_hash(src: &Path, dst: &Path) -> Result<(u64, String), Installer
     let mut buf = vec![0u8; 64 * 1024];
     let mut total: u64 = 0;
 
-    loop {
-        let n = reader.read(&mut buf).map_err(|source| InstallerError::Io {
-            path: src.to_path_buf(),
-            source,
-        })?;
-        if n == 0 {
-            break;
-        }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|source| InstallerError::Io {
-                path: dst.to_path_buf(),
+    let copy_res = (|| -> Result<(), InstallerError> {
+        loop {
+            let n = reader.read(&mut buf).map_err(|source| InstallerError::Io {
+                path: src.to_path_buf(),
                 source,
             })?;
-        hasher.update(&buf[..n]);
-        total += n as u64;
+            if n == 0 {
+                break;
+            }
+            writer
+                .write_all(&buf[..n])
+                .map_err(|source| InstallerError::Io {
+                    path: tmp_path.clone(),
+                    source,
+                })?;
+            hasher.update(&buf[..n]);
+            total += n as u64;
+        }
+
+        writer.flush().map_err(|source| InstallerError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        writer.sync_all().map_err(|source| InstallerError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        Ok(())
+    })();
+
+    drop(writer);
+
+    if let Err(err) = copy_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
     }
 
-    writer.flush().map_err(|source| InstallerError::Io {
-        path: dst.to_path_buf(),
-        source,
-    })?;
+    if let Err(source) = std::fs::rename(&tmp_path, dst) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(InstallerError::Io {
+            path: dst.to_path_buf(),
+            source,
+        });
+    }
 
     Ok((total, digest_to_hex(&hasher.finalize())))
 }
 
 fn write_bytes_and_hash(bytes: &[u8], dst: &Path) -> Result<(u64, String), InstallerError> {
-    std::fs::write(dst, bytes).map_err(|source| InstallerError::Io {
-        path: dst.to_path_buf(),
-        source,
-    })?;
+    let tmp_path = unique_tmp_path(dst);
+    let write_res = (|| -> Result<(), InstallerError> {
+        let mut writer = std::fs::File::create(&tmp_path).map_err(|source| InstallerError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        writer
+            .write_all(bytes)
+            .map_err(|source| InstallerError::Io {
+                path: tmp_path.clone(),
+                source,
+            })?;
+        writer.sync_all().map_err(|source| InstallerError::Io {
+            path: tmp_path.clone(),
+            source,
+        })?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(source) = std::fs::rename(&tmp_path, dst) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(InstallerError::Io {
+            path: dst.to_path_buf(),
+            source,
+        });
+    }
+
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     Ok((bytes.len() as u64, digest_to_hex(&hasher.finalize())))

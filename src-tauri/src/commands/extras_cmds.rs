@@ -19,19 +19,59 @@ pub struct IniPreset {
     pub config: QuickIniConfig,
 }
 
-fn load_ini_presets_from(file: &Path) -> Vec<IniPreset> {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<IniPreset>>(&raw).ok())
-        .unwrap_or_default()
-}
+fn atomic_write_json_sync(file: &Path, json: &str) -> Result<(), String> {
+    use std::io::Write;
 
-fn save_ini_presets_to(file: &Path, presets: &[IniPreset]) -> Result<(), String> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let file_name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "data.json".to_string());
+    let tmp_path = file.with_file_name(format!(".{file_name}.{}.{}.tmp", std::process::id(), nanos));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, file) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+
+    Ok(())
+}
+
+fn try_load_ini_presets_from(file: &Path) -> Result<Vec<IniPreset>, String> {
+    if !file.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = std::fs::read_to_string(file)
+        .map_err(|e| format!("No se pudo leer '{}': {e}", file.display()))?;
+    serde_json::from_str::<Vec<IniPreset>>(&raw)
+        .map_err(|e| format!("Archivo de presets INI corrupto '{}': {e}", file.display()))
+}
+
+fn load_ini_presets_from(file: &Path) -> Vec<IniPreset> {
+    try_load_ini_presets_from(file).unwrap_or_default()
+}
+
+fn save_ini_presets_to(file: &Path, presets: &[IniPreset]) -> Result<(), String> {
     let json = serde_json::to_string_pretty(presets).map_err(|e| e.to_string())?;
-    std::fs::write(file, json.as_bytes()).map_err(|e| e.to_string())
+    atomic_write_json_sync(file, &json)
 }
 
 fn make_unique_id(prefix: &str, name: &str) -> String {
@@ -60,7 +100,7 @@ pub fn save_ini_preset_in(
     if trimmed.is_empty() {
         return Err("El nombre del preset no puede estar vacío.".to_string());
     }
-    let mut presets = load_ini_presets_from(file);
+    let mut presets = try_load_ini_presets_from(file)?;
     if let Some(existing_id) = id.filter(|s| !s.trim().is_empty()) {
         if let Some(found) = presets.iter_mut().find(|p| p.id == existing_id) {
             found.name = trimmed.to_string();
@@ -93,7 +133,7 @@ pub fn rename_ini_preset_in(
     if trimmed.is_empty() {
         return Err("El nuevo nombre del preset no puede estar vacío.".to_string());
     }
-    let mut presets = load_ini_presets_from(file);
+    let mut presets = try_load_ini_presets_from(file)?;
     if presets
         .iter()
         .any(|p| p.id != id && p.name.eq_ignore_ascii_case(trimmed))
@@ -109,7 +149,7 @@ pub fn rename_ini_preset_in(
 }
 
 pub fn delete_ini_preset_in(file: &Path, id: &str) -> Result<Vec<IniPreset>, String> {
-    let mut presets = load_ini_presets_from(file);
+    let mut presets = try_load_ini_presets_from(file)?;
     let before = presets.len();
     presets.retain(|p| p.id != id);
     if presets.len() == before {
@@ -210,39 +250,58 @@ fn normalize_dir_key(target_dir: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn load_dll_vault_from(index_file: &Path) -> Vec<StoredDllVersion> {
-    std::fs::read_to_string(index_file)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<StoredDllVersion>>(&raw).ok())
-        .unwrap_or_default()
+fn is_strictly_inside_dir(candidate: &Path, root: &Path) -> bool {
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let Ok(canon_candidate) = std::fs::canonicalize(candidate) else {
+        return false;
+    };
+    canon_candidate != canon_root && canon_candidate.starts_with(&canon_root)
+}
+
+fn try_load_dll_vault_from(index_file: &Path) -> Result<Vec<StoredDllVersion>, String> {
+    if !index_file.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = std::fs::read_to_string(index_file)
+        .map_err(|e| format!("No se pudo leer '{}': {e}", index_file.display()))?;
+    let parsed = serde_json::from_str::<Vec<StoredDllVersion>>(&raw)
+        .map_err(|e| format!("Índice de bóveda DLL corrupto '{}': {e}", index_file.display()))?;
+    Ok(parsed
         .into_iter()
         .filter(|v| v.file_path.is_file())
-        .collect()
+        .collect())
+}
+
+fn load_dll_vault_from(index_file: &Path) -> Vec<StoredDllVersion> {
+    try_load_dll_vault_from(index_file).unwrap_or_default()
 }
 
 fn save_dll_vault_to(index_file: &Path, items: &[StoredDllVersion]) -> Result<(), String> {
-    if let Some(parent) = index_file.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let json = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
-    std::fs::write(index_file, json.as_bytes()).map_err(|e| e.to_string())
+    atomic_write_json_sync(index_file, &json)
 }
 
 type AllGameOverrides = HashMap<String, HashMap<String, String>>;
 
+fn try_load_game_overrides_from(file: &Path) -> Result<AllGameOverrides, String> {
+    if !file.exists() {
+        return Ok(HashMap::new());
+    }
+    let raw = std::fs::read_to_string(file)
+        .map_err(|e| format!("No se pudo leer '{}': {e}", file.display()))?;
+    serde_json::from_str::<AllGameOverrides>(&raw)
+        .map_err(|e| format!("Archivo de overrides DLL corrupto '{}': {e}", file.display()))
+}
+
 fn load_game_overrides_from(file: &Path) -> AllGameOverrides {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<AllGameOverrides>(&raw).ok())
-        .unwrap_or_default()
+    try_load_game_overrides_from(file).unwrap_or_default()
 }
 
 fn save_game_overrides_to(file: &Path, map: &AllGameOverrides) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let json = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    std::fs::write(file, json.as_bytes()).map_err(|e| e.to_string())
+    atomic_write_json_sync(file, &json)
 }
 
 fn sha256_file_hex(path: &Path) -> Result<String, String> {
@@ -334,29 +393,32 @@ pub fn import_dll_version_in(
         added_at_unix_secs: now_secs,
     };
 
-    let mut vault = load_dll_vault_from(index_file);
+    let mut vault = try_load_dll_vault_from(index_file)?;
     vault.push(entry.clone());
     save_dll_vault_to(index_file, &vault)?;
     Ok(entry)
 }
 
 pub fn delete_dll_version_in(
+    vault_root: &Path,
     index_file: &Path,
     overrides_file: &Path,
     version_id: &str,
 ) -> Result<(), String> {
-    let mut vault = load_dll_vault_from(index_file);
+    let mut vault = try_load_dll_vault_from(index_file)?;
     let Some(pos) = vault.iter().position(|v| v.id == version_id) else {
         return Err("Versión de DLL no encontrada.".to_string());
     };
     let removed = vault.remove(pos);
     if let Some(parent) = removed.file_path.parent() {
-        let _ = std::fs::remove_dir_all(parent);
+        if is_strictly_inside_dir(parent, vault_root) {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
     save_dll_vault_to(index_file, &vault)?;
 
     // Limpiar referencias en overrides de juegos
-    let mut overrides = load_game_overrides_from(overrides_file);
+    let mut overrides = try_load_game_overrides_from(overrides_file)?;
     let mut changed = false;
     for per_game in overrides.values_mut() {
         let before = per_game.len();
@@ -383,7 +445,7 @@ pub fn apply_game_dll_override_in(
     };
     let norm_kind = kind.trim().to_ascii_lowercase();
     let game_key = normalize_dir_key(target_dir);
-    let mut all_overrides = load_game_overrides_from(overrides_file);
+    let mut all_overrides = try_load_game_overrides_from(overrides_file)?;
     let per_game = all_overrides.entry(game_key).or_default();
 
     let mut injected_immediately = false;
@@ -392,10 +454,13 @@ pub fn apply_game_dll_override_in(
         .join("_opti_backup")
         .join("dll_ab")
         .join(&rel_target);
+    let mut absent_os = backup_path.as_os_str().to_os_string();
+    absent_os.push(".absent");
+    let absent_marker = PathBuf::from(absent_os);
     let dest_path = target_dir.join(&rel_target);
 
     if let Some(ver_id) = version_id.filter(|s| !s.trim().is_empty()) {
-        let vault = load_dll_vault_from(index_file);
+        let vault = try_load_dll_vault_from(index_file)?;
         let Some(entry) = vault
             .iter()
             .find(|v| v.id == ver_id && v.kind.eq_ignore_ascii_case(&norm_kind))
@@ -413,11 +478,19 @@ pub fn apply_game_dll_override_in(
 
         // Si OptiScaler ya está instalado en el juego, inyectamos la DLL inmediatamente para pruebas A/B
         if opti_dir.is_dir() {
-            if dest_path.is_file() && !backup_path.exists() {
+            if !backup_path.exists() && !absent_marker.exists() {
                 if let Some(bp) = backup_path.parent() {
                     std::fs::create_dir_all(bp).map_err(|e| e.to_string())?;
                 }
-                let _ = std::fs::copy(&dest_path, &backup_path);
+                if dest_path.is_file() {
+                    std::fs::copy(&dest_path, &backup_path).map_err(|e| {
+                        format!("No se pudo respaldar {canonical_name} antes de sobrescribir: {e}")
+                    })?;
+                } else {
+                    std::fs::write(&absent_marker, b"").map_err(|e| {
+                        format!("No se pudo marcar estado previo de {canonical_name}: {e}")
+                    })?;
+                }
             }
             if let Some(dp) = dest_path.parent() {
                 std::fs::create_dir_all(dp).map_err(|e| e.to_string())?;
@@ -429,14 +502,25 @@ pub fn apply_game_dll_override_in(
         }
     } else {
         per_game.remove(&norm_kind);
-        // Si existe backup previo del caché global, restaurarlo limpiamente
-        if opti_dir.is_dir() && backup_path.is_file() {
-            if let Some(dp) = dest_path.parent() {
-                std::fs::create_dir_all(dp).map_err(|e| e.to_string())?;
+        // Si existe backup previo del caché global, restaurarlo limpiamente;
+        // si no existía DLL previa (marcado con `.absent`), eliminar la DLL inyectada.
+        if opti_dir.is_dir() {
+            if backup_path.is_file() {
+                if let Some(dp) = dest_path.parent() {
+                    std::fs::create_dir_all(dp).map_err(|e| e.to_string())?;
+                }
+                std::fs::copy(&backup_path, &dest_path).map_err(|e| e.to_string())?;
+                let _ = std::fs::remove_file(&backup_path);
+                injected_immediately = true;
+            } else if absent_marker.is_file() {
+                if dest_path.is_file() {
+                    std::fs::remove_file(&dest_path).map_err(|e| {
+                        format!("No se pudo eliminar la DLL inyectada {canonical_name}: {e}")
+                    })?;
+                }
+                let _ = std::fs::remove_file(&absent_marker);
+                injected_immediately = true;
             }
-            std::fs::copy(&backup_path, &dest_path).map_err(|e| e.to_string())?;
-            let _ = std::fs::remove_file(&backup_path);
-            injected_immediately = true;
         }
     }
 
@@ -483,6 +567,7 @@ pub fn import_dll_version(
 pub fn delete_dll_version(app: AppHandle, version_id: String) -> Result<(), String> {
     let paths = AppPaths::resolve().map_err(|e| e.to_string())?;
     delete_dll_version_in(
+        &paths.dll_vault_dir,
         &paths.dll_vault_index_file,
         &paths.game_dll_overrides_file,
         &version_id,
@@ -656,7 +741,7 @@ mod tests {
         );
 
         // Delete v1 from vault
-        delete_dll_version_in(&index_file, &overrides_file, &v1.id).unwrap();
+        delete_dll_version_in(&vault_dir, &index_file, &overrides_file, &v1.id).unwrap();
         assert_eq!(load_dll_vault_from(&index_file).len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
