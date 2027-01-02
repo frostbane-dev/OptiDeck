@@ -198,6 +198,10 @@ impl ComponentSource {
                     effective.tag_pin = ch.tag_pin.clone();
                     return Some(effective);
                 }
+                eprintln!(
+                    "[OptiDeck][warn] Canal de OptiScaler '{}' no encontrado en sources.json; usando repositorio por defecto '{}'",
+                    cid, gh.repo
+                );
             }
         }
         Some(gh.clone())
@@ -328,23 +332,23 @@ impl SourcesCatalog {
                         catalog.components.push(xefg);
                     }
                 }
-            }
-            for preset in &mut catalog.presets {
-                preset
-                    .component_ids
-                    .retain(|id| !id.eq_ignore_ascii_case("xefg-custom"));
-                if (preset.id.eq_ignore_ascii_case("standard")
-                    || preset.id.eq_ignore_ascii_case("full-stack"))
-                    && !preset
+                for preset in &mut catalog.presets {
+                    preset
                         .component_ids
-                        .iter()
-                        .any(|id| id.eq_ignore_ascii_case("dlssg_to_xefg"))
-                {
-                    preset.component_ids.push("dlssg_to_xefg".to_string());
+                        .retain(|id| !id.eq_ignore_ascii_case("xefg-custom"));
+                    if (preset.id.eq_ignore_ascii_case("standard")
+                        || preset.id.eq_ignore_ascii_case("full-stack"))
+                        && !preset
+                            .component_ids
+                            .iter()
+                            .any(|id| id.eq_ignore_ascii_case("dlssg_to_xefg"))
+                    {
+                        preset.component_ids.push("dlssg_to_xefg".to_string());
+                    }
                 }
+                catalog.schema_version = 4;
+                migrated = true;
             }
-            catalog.schema_version = 4;
-            migrated = true;
         }
 
         // Migración automática a schema_version 5: añadir MFG Unlocker (dashdogy/MFG-Unlocker)
@@ -359,19 +363,19 @@ impl SourcesCatalog {
                         catalog.components.push(mfg);
                     }
                 }
-            }
-            for preset in &mut catalog.presets {
-                if preset.id.eq_ignore_ascii_case("full-stack")
-                    && !preset
-                        .component_ids
-                        .iter()
-                        .any(|id| id.eq_ignore_ascii_case("mfg-unlocker"))
-                {
-                    preset.component_ids.push("mfg-unlocker".to_string());
+                for preset in &mut catalog.presets {
+                    if preset.id.eq_ignore_ascii_case("full-stack")
+                        && !preset
+                            .component_ids
+                            .iter()
+                            .any(|id| id.eq_ignore_ascii_case("mfg-unlocker"))
+                    {
+                        preset.component_ids.push("mfg-unlocker".to_string());
+                    }
                 }
+                catalog.schema_version = 5;
+                migrated = true;
             }
-            catalog.schema_version = 5;
-            migrated = true;
         }
 
         // Migración automática a schema_version 6: añadir NVIDIA Streamline SDK (`OptiScaler/streamline/`)
@@ -387,26 +391,26 @@ impl SourcesCatalog {
                         catalog.components.push(sl);
                     }
                 }
-            }
-            if let Some(dlss) = catalog
-                .components
-                .iter_mut()
-                .find(|c| c.id.eq_ignore_ascii_case("dlss-runtime-dlls"))
-            {
-                dlss.install_subdir = Some("OptiScaler/streamline".to_string());
-            }
-            for preset in &mut catalog.presets {
-                if preset.id.eq_ignore_ascii_case("full-stack")
-                    && !preset
-                        .component_ids
-                        .iter()
-                        .any(|id| id.eq_ignore_ascii_case("nvidia-streamline"))
+                if let Some(dlss) = catalog
+                    .components
+                    .iter_mut()
+                    .find(|c| c.id.eq_ignore_ascii_case("dlss-runtime-dlls"))
                 {
-                    preset.component_ids.push("nvidia-streamline".to_string());
+                    dlss.install_subdir = Some("OptiScaler/streamline".to_string());
                 }
+                for preset in &mut catalog.presets {
+                    if preset.id.eq_ignore_ascii_case("full-stack")
+                        && !preset
+                            .component_ids
+                            .iter()
+                            .any(|id| id.eq_ignore_ascii_case("nvidia-streamline"))
+                    {
+                        preset.component_ids.push("nvidia-streamline".to_string());
+                    }
+                }
+                catalog.schema_version = 6;
+                migrated = true;
             }
-            catalog.schema_version = 6;
-            migrated = true;
         }
 
         // Migración automática a schema_version 7: añadir canales seleccionables para OptiScaler
@@ -429,9 +433,9 @@ impl SourcesCatalog {
                         }
                     }
                 }
+                catalog.schema_version = 7;
+                migrated = true;
             }
-            catalog.schema_version = 7;
-            migrated = true;
         }
 
         if migrated {
@@ -511,22 +515,7 @@ impl SourcesCatalog {
             }
         })?;
 
-        let tmp_path = target_buf.with_extension("json.tmp");
-        tokio::fs::write(&tmp_path, serialized.as_bytes())
-            .await
-            .map_err(|source| SourcesError::Io {
-                path: tmp_path.clone(),
-                source,
-            })?;
-
-        tokio::fs::rename(&tmp_path, &target_buf)
-            .await
-            .map_err(|source| SourcesError::Io {
-                path: target_buf,
-                source,
-            })?;
-
-        Ok(())
+        atomic_write_bytes_async(&target_buf, serialized.as_bytes()).await
     }
 
     /// Obtiene una referencia a un componente por su `id`.
@@ -810,7 +799,11 @@ pub fn build_asset_filter_from_pattern(pattern: Option<&str>) -> AssetFilter {
     }
 
     let cleaned = raw.trim_start_matches('*');
-    if cleaned.starts_with('.') && !cleaned[1..].contains('.') && !cleaned.contains('/') {
+    if !cleaned.contains('*')
+        && cleaned.starts_with('.')
+        && !cleaned[1..].contains('.')
+        && !cleaned.contains('/')
+    {
         return AssetFilter {
             preferred_extensions: vec![cleaned.to_ascii_lowercase()],
             name_contains: Vec::new(),
@@ -818,7 +811,22 @@ pub fn build_asset_filter_from_pattern(pattern: Option<&str>) -> AssetFilter {
         };
     }
 
-    let lower = cleaned.to_ascii_lowercase();
+    let segments: Vec<String> = raw
+        .split('*')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+
+    if segments.is_empty() {
+        return AssetFilter {
+            preferred_extensions: default_exts,
+            name_contains: Vec::new(),
+            exclude_contains: default_excludes,
+        };
+    }
+
+    let lower = raw.to_ascii_lowercase();
     let preferred_extensions = [".zip", ".7z", ".dll", ".asi"]
         .iter()
         .find(|ext| lower.ends_with(**ext))
@@ -827,7 +835,7 @@ pub fn build_asset_filter_from_pattern(pattern: Option<&str>) -> AssetFilter {
 
     AssetFilter {
         preferred_extensions,
-        name_contains: vec![cleaned.to_string()],
+        name_contains: segments,
         exclude_contains: default_excludes,
     }
 }
@@ -950,13 +958,22 @@ pub fn merge_imported_custom_mods(
             seen_ids.insert(id);
         }
         if let Some(gh) = &comp.github {
-            if let Ok(norm) = normalize_github_repo(&gh.repo) {
-                seen_repos.insert(norm.to_ascii_lowercase());
-            } else {
-                let raw = gh.repo.trim().to_ascii_lowercase();
-                if !raw.is_empty() {
-                    seen_repos.insert(raw);
+            let mut index_repo = |raw_repo: &str| {
+                if let Ok(norm) = normalize_github_repo(raw_repo) {
+                    seen_repos.insert(norm.to_ascii_lowercase());
+                } else {
+                    let raw = raw_repo.trim().to_ascii_lowercase();
+                    if !raw.is_empty() {
+                        seen_repos.insert(raw);
+                    }
                 }
+            };
+            index_repo(&gh.repo);
+            for fork in &gh.known_forks {
+                index_repo(fork);
+            }
+            for channel in &gh.channels {
+                index_repo(&channel.repo);
             }
         }
     }
@@ -1083,20 +1100,46 @@ pub async fn save_custom_mods(path: &Path, mods: &[ComponentSource]) -> Result<(
         source,
     })?;
 
-    let tmp_path = target_buf.with_extension("json.tmp");
-    tokio::fs::write(&tmp_path, serialized.as_bytes())
-        .await
-        .map_err(|source| SourcesError::Io {
-            path: tmp_path.clone(),
-            source,
-        })?;
+    atomic_write_bytes_async(&target_buf, serialized.as_bytes()).await
+}
 
-    tokio::fs::rename(&tmp_path, &target_buf)
-        .await
-        .map_err(|source| SourcesError::Io {
-            path: target_buf,
+async fn atomic_write_bytes_async(target: &Path, bytes: &[u8]) -> Result<(), SourcesError> {
+    use tokio::io::AsyncWriteExt;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file.json".to_string());
+    let tmp_path =
+        target.with_file_name(format!(".{file_name}.{}.{}.tmp", std::process::id(), nanos));
+
+    let write_res = async {
+        let mut file = tokio::fs::File::create(&tmp_path).await?;
+        file.write_all(bytes).await?;
+        file.sync_all().await?;
+        Ok::<(), std::io::Error>(())
+    }
+    .await;
+
+    if let Err(source) = write_res {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(SourcesError::Io {
+            path: tmp_path,
             source,
-        })?;
+        });
+    }
+
+    if let Err(source) = tokio::fs::rename(&tmp_path, target).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(SourcesError::Io {
+            path: target.to_path_buf(),
+            source,
+        });
+    }
 
     Ok(())
 }

@@ -137,10 +137,63 @@ impl Default for CacheManifest {
     }
 }
 
+fn cache_manifest_mutex() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn is_strictly_inside_dir(candidate: &Path, root: &Path) -> bool {
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let Ok(canon_candidate) = std::fs::canonicalize(candidate) else {
+        return false;
+    };
+    canon_candidate != canon_root && canon_candidate.starts_with(&canon_root)
+}
+
+fn dir_or_file_size(path: &Path) -> u64 {
+    if path.is_file() {
+        std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+    } else if path.is_dir() {
+        WalkDir::new(path)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum()
+    } else {
+        0
+    }
+}
+
+fn percent_encode_path_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.as_bytes() {
+        let is_unreserved = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if is_unreserved {
+            out.push(*byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 impl CacheManifest {
     /// Carga el manifiesto desde un `&Path` o devuelve uno vacío si aún no existe.
     pub async fn load_or_default(manifest_path: &Path) -> Result<Self, DownloadError> {
-        if !tokio::fs::try_exists(manifest_path).await.unwrap_or(false) {
+        let exists =
+            tokio::fs::try_exists(manifest_path)
+                .await
+                .map_err(|source| DownloadError::Io {
+                    path: manifest_path.to_path_buf(),
+                    source,
+                })?;
+        if !exists {
             return Ok(Self::default());
         }
 
@@ -175,20 +228,40 @@ impl CacheManifest {
                 source,
             })?;
 
-        let tmp_path = target.with_extension("json.tmp");
-        tokio::fs::write(&tmp_path, serialized.as_bytes())
-            .await
-            .map_err(|source| DownloadError::Io {
-                path: tmp_path.clone(),
-                source,
-            })?;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let file_name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "cache_manifest.json".to_string());
+        let tmp_path =
+            target.with_file_name(format!(".{file_name}.{}.{}.tmp", std::process::id(), nanos));
 
-        tokio::fs::rename(&tmp_path, &target)
-            .await
-            .map_err(|source| DownloadError::Io {
+        let write_res = async {
+            let mut file = tokio::fs::File::create(&tmp_path).await?;
+            file.write_all(serialized.as_bytes()).await?;
+            file.sync_all().await?;
+            Ok::<(), std::io::Error>(())
+        }
+        .await;
+
+        if let Err(source) = write_res {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(DownloadError::Io {
+                path: tmp_path,
+                source,
+            });
+        }
+
+        if let Err(source) = tokio::fs::rename(&tmp_path, &target).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(DownloadError::Io {
                 path: target,
                 source,
-            })?;
+            });
+        }
 
         Ok(())
     }
@@ -344,7 +417,9 @@ impl PackageDownloader {
             .map(str::trim)
             .filter(|t| !t.is_empty())
         {
-            let url = format!("{GITHUB_API_BASE}/repos/{owner}/{repo_name}/releases/tags/{pinned_tag}");
+            let encoded_tag = percent_encode_path_segment(pinned_tag);
+            let url =
+                format!("{GITHUB_API_BASE}/repos/{owner}/{repo_name}/releases/tags/{encoded_tag}");
             return self.get_release_json(&url, &repo_slug).await;
         }
 
@@ -389,39 +464,51 @@ impl PackageDownloader {
             }
         }
 
-        // 3. Listado de releases (necesario cuando `include_prereleases == true` o como fallback)
-        let list_url = format!("{GITHUB_API_BASE}/repos/{owner}/{repo_name}/releases?per_page=15");
-        let releases: Vec<GitHubRelease> = self
-            .send_checked(&list_url, &repo_slug)
-            .await?
-            .json()
-            .await
-            .map_err(|source| DownloadError::Http {
-                context: format!("parseando lista de releases de {repo_slug}"),
-                source,
-            })?;
+        // 3. Listado paginado de releases (necesario cuando `include_prereleases == true` o como fallback)
+        const PER_PAGE: usize = 30;
+        const MAX_PAGES: usize = 5;
+        let mut fallback_with_asset: Option<GitHubRelease> = None;
+        let mut fallback_any_non_draft: Option<GitHubRelease> = None;
 
-        let selected = releases
-            .iter()
-            .find(|rel| {
-                !rel.draft
-                    && (gh.include_prereleases || !rel.prerelease)
-                    && select_best_asset(&rel.assets, &gh.asset_filter).is_some()
-            })
-            .cloned()
-            // Fallback pragmático: cualquier release no-draft con al menos un asset compatible
-            .or_else(|| {
-                releases
-                    .iter()
-                    .find(|rel| {
-                        !rel.draft && select_best_asset(&rel.assets, &gh.asset_filter).is_some()
-                    })
-                    .cloned()
-            })
-            // Último fallback: la más reciente no-draft (para reportar claramente qué tag no tiene assets)
-            .or_else(|| releases.into_iter().find(|rel| !rel.draft));
+        for page in 1..=MAX_PAGES {
+            let list_url = format!(
+                "{GITHUB_API_BASE}/repos/{owner}/{repo_name}/releases?per_page={PER_PAGE}&page={page}"
+            );
+            let releases: Vec<GitHubRelease> = self
+                .send_checked(&list_url, &repo_slug)
+                .await?
+                .json()
+                .await
+                .map_err(|source| DownloadError::Http {
+                    context: format!("parseando lista de releases de {repo_slug} (página {page})"),
+                    source,
+                })?;
 
-        selected.ok_or(DownloadError::NoReleaseFound { repo: repo_slug })
+            let page_len = releases.len();
+            for rel in releases {
+                if rel.draft {
+                    continue;
+                }
+                let has_matching_asset = select_best_asset(&rel.assets, &gh.asset_filter).is_some();
+                if (gh.include_prereleases || !rel.prerelease) && has_matching_asset {
+                    return Ok(rel);
+                }
+                if has_matching_asset && fallback_with_asset.is_none() {
+                    fallback_with_asset = Some(rel.clone());
+                }
+                if fallback_any_non_draft.is_none() {
+                    fallback_any_non_draft = Some(rel);
+                }
+            }
+
+            if page_len < PER_PAGE {
+                break;
+            }
+        }
+
+        fallback_with_asset
+            .or(fallback_any_non_draft)
+            .ok_or(DownloadError::NoReleaseFound { repo: repo_slug })
     }
 
     /// Descarga un componente a la caché persistente o lo omite si la versión/tag en caché ya está al día.
@@ -456,11 +543,11 @@ impl PackageDownloader {
             }
         })?;
 
-        let mut manifest =
-            CacheManifest::load_or_default(&self.paths.cache_manifest_file).await?;
-
         // Comprobar si la caché ya tiene exactamente este repositorio, tag y asset íntegro en disco
         if !force_redownload {
+            let _guard = cache_manifest_mutex().lock().await;
+            let manifest =
+                CacheManifest::load_or_default(&self.paths.cache_manifest_file).await?;
             if let Some(existing) = manifest.entries.get(&component.id) {
                 if Box::pin(is_cache_entry_up_to_date(existing, &gh.repo, &release, asset)).await {
                     return Ok(DownloadOutcome {
@@ -498,56 +585,78 @@ impl PackageDownloader {
         )
         .await?;
 
-        // Promover archivo temporal `.part` al `PathBuf` definitivo en caché
-        if tokio::fs::try_exists(&final_path).await.unwrap_or(false) {
-            let _ = tokio::fs::remove_file(&final_path).await;
+        // Promover archivo temporal `.part` al `PathBuf` definitivo en caché sin borrar antes `final_path`
+        if let Err(rename_err) = tokio::fs::rename(&part_path, &final_path).await {
+            let old_path = final_path.with_extension("old");
+            let moved_old = if tokio::fs::try_exists(&final_path).await.unwrap_or(false) {
+                let _ = tokio::fs::remove_file(&old_path).await;
+                tokio::fs::rename(&final_path, &old_path).await.is_ok()
+            } else {
+                false
+            };
+            if let Err(source) = tokio::fs::rename(&part_path, &final_path).await {
+                if moved_old {
+                    let _ = tokio::fs::rename(&old_path, &final_path).await;
+                }
+                return Err(DownloadError::Io {
+                    path: final_path.clone(),
+                    source: if moved_old { source } else { rename_err },
+                });
+            }
+            if moved_old {
+                let _ = tokio::fs::remove_file(&old_path).await;
+            }
         }
-        tokio::fs::rename(&part_path, &final_path)
-            .await
-            .map_err(|source| DownloadError::Io {
-                path: final_path.clone(),
-                source,
-            })?;
 
-        // Limpiar versión anterior en caché si cambió de repo o tag (ej. v0.9.5 -> nightly v10.0)
-        if let Some(prev) = manifest.entries.get(&component.id) {
-            if prev.local_path != final_path {
-                if tokio::fs::try_exists(&prev.local_path).await.unwrap_or(false) {
+        // Actualizar manifiesto bajo Mutex (recargando para no perder escrituras concurrentes)
+        {
+            let _guard = cache_manifest_mutex().lock().await;
+            let mut manifest =
+                CacheManifest::load_or_default(&self.paths.cache_manifest_file).await?;
+
+            // Limpiar versión anterior en caché si cambió de repo o tag (ej. v0.9.5 -> nightly v10.0)
+            if let Some(prev) = manifest.entries.get(&component.id) {
+                if prev.local_path != final_path
+                    && tokio::fs::try_exists(&prev.local_path).await.unwrap_or(false)
+                    && is_strictly_inside_dir(&prev.local_path, &self.paths.cache_dir)
+                {
                     if prev.local_path.is_dir() {
                         let _ = tokio::fs::remove_dir_all(&prev.local_path).await;
                     } else {
                         let _ = tokio::fs::remove_file(&prev.local_path).await;
                         if let Some(old_tag_dir) = prev.local_path.parent() {
-                            if old_tag_dir != target_dir {
+                            if old_tag_dir != target_dir
+                                && is_strictly_inside_dir(old_tag_dir, &self.paths.cache_dir)
+                            {
                                 let _ = tokio::fs::remove_dir(old_tag_dir).await;
                             }
                         }
                     }
                 }
             }
+
+            let now_unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+
+            let entry = CachedPackageEntry {
+                component_id: component.id.clone(),
+                repo: gh.repo.clone(),
+                tag_name: release.tag_name.clone(),
+                release_name: release.name.clone(),
+                prerelease: release.prerelease,
+                asset_id: asset.id,
+                asset_name: asset.name.clone(),
+                local_path: final_path.clone(),
+                size_bytes: downloaded_bytes,
+                sha256: sha256_hex.clone(),
+                cached_at_unix_secs: now_unix,
+            };
+
+            manifest.entries.insert(component.id.clone(), entry);
+            manifest.save(&self.paths.cache_manifest_file).await?;
         }
-
-        let now_unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        let entry = CachedPackageEntry {
-            component_id: component.id.clone(),
-            repo: gh.repo.clone(),
-            tag_name: release.tag_name.clone(),
-            release_name: release.name.clone(),
-            prerelease: release.prerelease,
-            asset_id: asset.id,
-            asset_name: asset.name.clone(),
-            local_path: final_path.clone(),
-            size_bytes: downloaded_bytes,
-            sha256: sha256_hex.clone(),
-            cached_at_unix_secs: now_unix,
-        };
-
-        manifest.entries.insert(component.id.clone(), entry);
-        manifest.save(&self.paths.cache_manifest_file).await?;
 
         Ok(DownloadOutcome {
             component_id: component.id.clone(),
@@ -681,17 +790,23 @@ impl PackageDownloader {
 
     /// Elimina un componente de la caché local (disco + manifiesto) devolviendo los bytes liberados.
     pub async fn remove_from_cache(&self, component_id: &str) -> Result<u64, DownloadError> {
+        let _guard = cache_manifest_mutex().lock().await;
         let mut manifest =
             CacheManifest::load_or_default(&self.paths.cache_manifest_file).await?;
         let mut freed_bytes: u64 = 0;
 
         if let Some(entry) = manifest.entries.remove(component_id) {
-            freed_bytes = entry.size_bytes;
-            if tokio::fs::try_exists(&entry.local_path).await.unwrap_or(false) {
-                if entry.local_path.is_dir() {
-                    let _ = tokio::fs::remove_dir_all(&entry.local_path).await;
+            if tokio::fs::try_exists(&entry.local_path).await.unwrap_or(false)
+                && is_strictly_inside_dir(&entry.local_path, &self.paths.cache_dir)
+            {
+                let size = dir_or_file_size(&entry.local_path);
+                let removed = if entry.local_path.is_dir() {
+                    tokio::fs::remove_dir_all(&entry.local_path).await.is_ok()
                 } else {
-                    let _ = tokio::fs::remove_file(&entry.local_path).await;
+                    tokio::fs::remove_file(&entry.local_path).await.is_ok()
+                };
+                if removed {
+                    freed_bytes += size;
                 }
             }
         }
@@ -701,8 +816,13 @@ impl PackageDownloader {
             .paths
             .packages_cache_dir
             .join(sanitize_path_segment(component_id));
-        if tokio::fs::try_exists(&comp_dir).await.unwrap_or(false) {
-            let _ = tokio::fs::remove_dir_all(&comp_dir).await;
+        if tokio::fs::try_exists(&comp_dir).await.unwrap_or(false)
+            && is_strictly_inside_dir(&comp_dir, &self.paths.cache_dir)
+        {
+            let size = dir_or_file_size(&comp_dir);
+            if tokio::fs::remove_dir_all(&comp_dir).await.is_ok() {
+                freed_bytes += size;
+            }
         }
 
         manifest.save(&self.paths.cache_manifest_file).await?;
@@ -722,7 +842,8 @@ impl PackageDownloader {
         self.sync_component(component, force_redownload).await
     }
 
-    /// Sincroniza todos los componentes habilitados de un preset (por ejemplo, `"Full Stack"`).
+    /// Sincroniza todos los componentes habilitados de un preset (por ejemplo, `"Full Stack"`),
+    /// acumulando resultados parciales aunque algún componente falle.
     pub async fn sync_preset(
         &self,
         catalog: &SourcesCatalog,
@@ -731,10 +852,27 @@ impl PackageDownloader {
     ) -> Result<Vec<DownloadOutcome>, DownloadError> {
         let components = catalog.resolve_preset(preset_id_or_name)?;
         let mut outcomes = Vec::with_capacity(components.len());
+        let mut first_error: Option<DownloadError> = None;
 
         for component in components {
-            let outcome = self.sync_component(component, force_redownload).await?;
-            outcomes.push(outcome);
+            match self.sync_component(component, force_redownload).await {
+                Ok(outcome) => outcomes.push(outcome),
+                Err(err) => {
+                    eprintln!(
+                        "[OptiDeck][warn] Error sincronizando '{}' en preset '{}': {err}",
+                        component.id, preset_id_or_name
+                    );
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+            }
+        }
+
+        if outcomes.is_empty() {
+            if let Some(err) = first_error {
+                return Err(err);
+            }
         }
 
         Ok(outcomes)
@@ -915,11 +1053,17 @@ impl PackageDownloader {
             })?;
 
         if !response.status().is_success() {
-            let status = response.status().as_u16();
+            let status = response.status();
+            let headers = response.headers().clone();
             let body = response.text().await.unwrap_or_default();
+            if let Some(mins) = detect_rate_limit(status, &headers, &body) {
+                return Err(DownloadError::RateLimited {
+                    reset_minutes: mins,
+                });
+            }
             return Err(DownloadError::GitHubApi {
                 repo: repo_slug.to_string(),
-                status,
+                status: status.as_u16(),
                 message: format!(
                     "Fallo descargando asset '{}': {}",
                     asset.name,

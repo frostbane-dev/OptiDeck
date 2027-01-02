@@ -354,10 +354,15 @@ fn detect_files_case_insensitive(
         })?;
         let file_name_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
 
-        if file_name_lower == "reshade.ini"
-            || file_name_lower == "reshade-shaders"
-            || file_name_lower.starts_with("reshade")
-        {
+        const KNOWN_RESHADE_ENTRIES: &[&str] = &[
+            "reshade.ini",
+            "reshade.log",
+            "reshade-shaders",
+            "reshade64.dll",
+            "reshade32.dll",
+            "reshadepreset.ini",
+        ];
+        if KNOWN_RESHADE_ENTRIES.contains(&file_name_lower.as_str()) {
             reshade_detected = true;
         }
 

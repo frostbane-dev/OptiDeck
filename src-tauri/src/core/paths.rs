@@ -150,7 +150,7 @@ impl AppPaths {
             .unwrap_or_default()
     }
 
-    /// Persiste `AppSettings` en `<config_dir>/settings.json`.
+    /// Persiste `AppSettings` en `<config_dir>/settings.json` de forma atómica.
     pub fn save_settings(settings: &AppSettings) -> Result<(), PathError> {
         let proj = project_dirs()?;
         let config_dir = proj.config_dir().to_path_buf();
@@ -160,12 +160,44 @@ impl AppPaths {
             source,
         })?;
         let settings_file = config_dir.join("settings.json");
-        let serialized =
-            serde_json::to_string_pretty(settings).unwrap_or_else(|_| "{}".to_string());
-        std::fs::write(&settings_file, serialized.as_bytes()).map_err(|source| PathError::Io {
-            path: settings_file,
-            source,
+        let serialized = serde_json::to_string_pretty(settings).map_err(|err| PathError::Io {
+            path: settings_file.clone(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, err),
         })?;
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_file = config_dir.join(format!(
+            ".settings.json.{}.{}.tmp",
+            std::process::id(),
+            nanos
+        ));
+
+        let write_result = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&tmp_file)?;
+            file.write_all(serialized.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+
+        if let Err(source) = write_result {
+            let _ = std::fs::remove_file(&tmp_file);
+            return Err(PathError::Io {
+                path: tmp_file,
+                source,
+            });
+        }
+
+        if let Err(source) = std::fs::rename(&tmp_file, &settings_file) {
+            let _ = std::fs::remove_file(&tmp_file);
+            return Err(PathError::Io {
+                path: settings_file,
+                source,
+            });
+        }
         Ok(())
     }
 

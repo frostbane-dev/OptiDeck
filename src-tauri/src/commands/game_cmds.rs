@@ -412,7 +412,8 @@ pub async fn install_to_game(
     tokio::task::spawn_blocking(move || -> Result<InstallResult, String> {
         let log = |level: &str, msg: String| emit_log(&app, level, msg);
         let root = normalize_game_root(game_root);
-        let scan = scan_game_directory(&root).map_err(|e| e.to_string())?;
+        let mut scan = scan_game_directory(&root).map_err(|e| e.to_string())?;
+        apply_exe_override_to_report(&mut scan, &paths.game_exe_overrides_file);
         let target_dir = scan.target_install_dir.clone();
         log(
             "info",
@@ -427,7 +428,7 @@ pub async fn install_to_game(
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs();
+            .as_nanos();
         let staging_root = paths.cache_dir.join("staging").join(format!("install-{ts}"));
 
         let result = (|| -> Result<InstallResult, String> {
@@ -713,7 +714,7 @@ pub async fn update_all_games(
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| root.display().to_string());
 
-            let scan = match scan_game_directory(&root) {
+            let mut scan = match scan_game_directory(&root) {
                 Ok(s) => s,
                 Err(e) => {
                     failed += 1;
@@ -728,6 +729,7 @@ pub async fn update_all_games(
                     continue;
                 }
             };
+            apply_exe_override_to_report(&mut scan, &paths.game_exe_overrides_file);
 
             let game_name = scan.primary_exe.file_name.clone();
             let target_dir = scan.target_install_dir.clone();
@@ -933,6 +935,49 @@ pub async fn update_all_games(
                     component_version: Some(core_version.clone()),
                 });
 
+                // Respaldar la instalación previa (archivos, manifiesto y `_opti_backup/`) en staging
+                // para poder restaurarla si `install_bundle` falla tras desinstalar.
+                let snapshot_root = staging_root.join("_prev_snapshot");
+                let snapshot_files_dir = snapshot_root.join("files");
+                let snapshot_backup_dir = snapshot_root.join(BACKUP_DIR_NAME);
+                let snapshot_manifest_path = snapshot_root.join(MANIFEST_FILENAME);
+                std::fs::create_dir_all(&snapshot_files_dir).map_err(|e| e.to_string())?;
+
+                if let Some(orig_manifest_path) =
+                    find_file_in_dir_case_insensitive(&target_dir, MANIFEST_FILENAME)
+                        .map_err(|e| e.to_string())?
+                {
+                    std::fs::copy(&orig_manifest_path, &snapshot_manifest_path)
+                        .map_err(|e| e.to_string())?;
+                }
+                let orig_backup_dir = target_dir.join(BACKUP_DIR_NAME);
+                if orig_backup_dir.is_dir() {
+                    for entry in WalkDir::new(&orig_backup_dir)
+                        .into_iter()
+                        .filter_map(Result::ok)
+                    {
+                        if entry.file_type().is_file() {
+                            if let Ok(rel) = entry.path().strip_prefix(&orig_backup_dir) {
+                                let dst = snapshot_backup_dir.join(rel);
+                                if let Some(p) = dst.parent() {
+                                    std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                                }
+                                std::fs::copy(entry.path(), &dst).map_err(|e| e.to_string())?;
+                            }
+                        }
+                    }
+                }
+                for entry in &existing_manifest.files {
+                    let src = target_dir.join(&entry.relative_path);
+                    if src.is_file() {
+                        let dst = snapshot_files_dir.join(&entry.relative_path);
+                        if let Some(p) = dst.parent() {
+                            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                        }
+                        std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+                    }
+                }
+
                 // Desinstalar versión anterior limpiamente y reinstalar con la caché más reciente
                 uninstall_bundle(&target_dir).map_err(|e| e.to_string())?;
                 let req = InstallBundleRequest {
@@ -944,8 +989,67 @@ pub async fn update_all_games(
                     components: infos,
                     files,
                 };
-                let installed = install_bundle(&req).map_err(|e| e.to_string())?;
-                Ok(installed.installed_files_count)
+                match install_bundle(&req) {
+                    Ok(installed) => Ok(installed.installed_files_count),
+                    Err(install_err) => {
+                        let mut rollback_errors: Vec<String> = Vec::new();
+                        if snapshot_backup_dir.is_dir() {
+                            for entry in WalkDir::new(&snapshot_backup_dir)
+                                .into_iter()
+                                .filter_map(Result::ok)
+                            {
+                                if entry.file_type().is_file() {
+                                    if let Ok(rel) = entry.path().strip_prefix(&snapshot_backup_dir)
+                                    {
+                                        let dst = orig_backup_dir.join(rel);
+                                        if let Some(p) = dst.parent() {
+                                            if let Err(e) = std::fs::create_dir_all(p) {
+                                                rollback_errors.push(e.to_string());
+                                                continue;
+                                            }
+                                        }
+                                        if let Err(e) = std::fs::copy(entry.path(), &dst) {
+                                            rollback_errors.push(e.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for entry in &existing_manifest.files {
+                            let src = snapshot_files_dir.join(&entry.relative_path);
+                            if src.is_file() {
+                                let dst = target_dir.join(&entry.relative_path);
+                                if let Some(p) = dst.parent() {
+                                    if let Err(e) = std::fs::create_dir_all(p) {
+                                        rollback_errors.push(e.to_string());
+                                        continue;
+                                    }
+                                }
+                                if let Err(e) = std::fs::copy(&src, &dst) {
+                                    rollback_errors.push(e.to_string());
+                                }
+                            }
+                        }
+                        if snapshot_manifest_path.is_file() {
+                            if let Err(e) = std::fs::copy(
+                                &snapshot_manifest_path,
+                                target_dir.join(MANIFEST_FILENAME),
+                            ) {
+                                rollback_errors.push(e.to_string());
+                            }
+                        }
+                        if rollback_errors.is_empty() {
+                            Err(format!(
+                                "{install_err} (rollback automático: instalación anterior restaurada)"
+                            ))
+                        } else {
+                            Err(format!(
+                                "{install_err} (rollback parcial con errores: {})",
+                                rollback_errors.join("; ")
+                            ))
+                        }
+                    }
+                }
             })();
 
             let _ = std::fs::remove_dir_all(&staging_root);
@@ -1089,7 +1193,7 @@ pub async fn export_portable_pack(
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs();
+            .as_nanos();
         let staging_root = paths.cache_dir.join("staging").join(format!("portable-{ts}"));
 
         let result = (|| -> Result<PortableExportResult, String> {
@@ -2093,7 +2197,29 @@ pub fn write_optiscaler_ini(
     };
     let updated = apply_quick_ini(&content, &config);
 
-    std::fs::write(&ini_path, updated.as_bytes()).map_err(|e| e.to_string())?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp_ini = target_dir.join(format!(
+        ".OptiScaler.ini.{}.{nanos}.tmp",
+        std::process::id()
+    ));
+    let write_res = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp_ini)?;
+        f.write_all(updated.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp_ini);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp_ini, &ini_path) {
+        let _ = std::fs::remove_file(&tmp_ini);
+        return Err(e.to_string());
+    }
     emit_log(
         &app,
         "success",
@@ -2175,30 +2301,56 @@ pub fn hot_swap_proxy_dll_in(
 
     let backup_dir = target_dir.join(BACKUP_DIR_NAME);
 
-    // 1. Eliminar el proxy anterior y restaurar su archivo original del juego si fue reemplazado
-    std::fs::remove_file(&old_proxy_path).map_err(|e| e.to_string())?;
-    if let Some(old_entry) = manifest.files.iter().find(|f| {
-        f.relative_path
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&old_proxy)
-    }) {
-        if old_entry.replaced_original {
-            if let Some(backup_rel) = &old_entry.backup_relative_path {
-                let backup_src = backup_dir.join(backup_rel);
-                let restore_rel = old_entry
-                    .original_relative_path
-                    .as_ref()
-                    .unwrap_or(backup_rel);
-                let restore_dst = target_dir.join(restore_rel);
-                if backup_src.is_file() {
-                    if let Some(p) = restore_dst.parent() {
-                        let _ = std::fs::create_dir_all(p);
-                    }
-                    std::fs::copy(&backup_src, &restore_dst).map_err(|e| e.to_string())?;
-                    let _ = std::fs::remove_file(&backup_src);
-                }
+    // 1. Verificar que el backup exista (si el proxy reemplazó un archivo original del juego)
+    //    y restaurar primero antes de borrar el proxy viejo; si falta el backup, abortar con error.
+    let old_backup_plan: Option<(PathBuf, PathBuf)> = manifest
+        .files
+        .iter()
+        .find(|f| {
+            f.relative_path
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&old_proxy)
+        })
+        .filter(|entry| entry.replaced_original)
+        .map(|old_entry| -> Result<(PathBuf, PathBuf), String> {
+            let backup_rel = old_entry.backup_relative_path.as_ref().ok_or_else(|| {
+                format!(
+                    "Falta la ruta de backup del proxy original '{old_proxy}'; operación abortada."
+                )
+            })?;
+            let backup_src = backup_dir.join(backup_rel);
+            if !backup_src.is_file() {
+                return Err(format!(
+                    "No se encontró el backup original '{}' en '_opti_backup/'; operación abortada.",
+                    backup_rel.display()
+                ));
             }
+            let restore_rel = old_entry
+                .original_relative_path
+                .as_ref()
+                .unwrap_or(backup_rel);
+            let restore_dst = target_dir.join(restore_rel);
+            Ok((backup_src, restore_dst))
+        })
+        .transpose()?;
+
+    if let Some((backup_src, restore_dst)) = old_backup_plan {
+        if let Some(p) = restore_dst.parent() {
+            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
+        let same_path = std::fs::canonicalize(&restore_dst)
+            .ok()
+            .zip(std::fs::canonicalize(&old_proxy_path).ok())
+            .map(|(a, b)| a == b)
+            .unwrap_or(false);
+        std::fs::copy(&backup_src, &restore_dst)
+            .map_err(|e| format!("No se pudo restaurar el archivo original desde backup: {e}"))?;
+        if !same_path && old_proxy_path.exists() {
+            std::fs::remove_file(&old_proxy_path).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_file(&backup_src);
+    } else {
+        std::fs::remove_file(&old_proxy_path).map_err(|e| e.to_string())?;
     }
 
     // 2. Si el nuevo proxy ya existe en la carpeta del juego (archivo original), respaldarlo sin sobrescribir backups limpios previos
@@ -2345,7 +2497,9 @@ pub fn hot_swap_game_dll_in(
             if let Some(bp) = hotswap_backup.parent() {
                 std::fs::create_dir_all(bp).map_err(|e| e.to_string())?;
             }
-            let _ = std::fs::copy(&dest_path, &hotswap_backup);
+            std::fs::copy(&dest_path, &hotswap_backup).map_err(|e| {
+                format!("No se pudo respaldar {proxy_name} antes del hot-swap: {e}")
+            })?;
         }
 
         let bytes = std::fs::read(source_dll_path).map_err(|e| e.to_string())?;
@@ -2381,7 +2535,9 @@ pub fn hot_swap_game_dll_in(
         if let Some(bp) = backup_path.parent() {
             std::fs::create_dir_all(bp).map_err(|e| e.to_string())?;
         }
-        let _ = std::fs::copy(&dest_path, &backup_path);
+        std::fs::copy(&dest_path, &backup_path).map_err(|e| {
+            format!("No se pudo respaldar {canonical_name} antes del hot-swap: {e}")
+        })?;
     }
     if let Some(dp) = dest_path.parent() {
         std::fs::create_dir_all(dp).map_err(|e| e.to_string())?;
@@ -2451,24 +2607,35 @@ fn set_ini_key(content: &str, section: &str, key: &str, value: &str) -> String {
     lines.join("\n") + "\n"
 }
 
+fn detect_image_mime_from_magic(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
 /// Lee una imagen local (carátula personalizada) y devuelve un Data URL base64 seguro para el WebView.
 #[tauri::command]
 pub fn read_image_data_url(path: PathBuf) -> Result<String, String> {
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    if bytes.len() > 8 * 1024 * 1024 {
+    const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_IMAGE_BYTES {
         return Err("La imagen supera el límite de 8 MB.".to_string());
     }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        _ => "image/jpeg",
-    };
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("La imagen supera el límite de 8 MB.".to_string());
+    }
+    let mime = detect_image_mime_from_magic(&bytes).ok_or_else(|| {
+        "Formato de imagen no válido o no soportado (solo PNG, JPEG, WebP o GIF).".to_string()
+    })?;
     Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
 }
 
